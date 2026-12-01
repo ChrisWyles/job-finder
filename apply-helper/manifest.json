@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Job Apply Helper",
+  "version": "1.5.0",
+  "description": "Fills job application forms from your saved profile, attaches your resume, and remembers answers to recurring questions. Data stays in your browser.",
+  "permissions": ["storage", "activeTab", "scripting", "contextMenus", "privacy", "alarms"],
+  "host_permissions": [
+    "*://*.greenhouse.io/*",
+    "*://*.lever.co/*",
+    "*://*.ashbyhq.com/*",
+    "*://*.myworkdayjobs.com/*",
+    "*://*.myworkdaysite.com/*",
+    "*://*.smartrecruiters.com/*",
+    "*://*.icims.com/*",
+    "*://*.workable.com/*",
+    "*://*.jobvite.com/*",
+    "*://*.bamboohr.com/*",
+    "*://*.eightfold.ai/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Fill this application (Alt+Shift+F)" },
+  "options_page": "options.html",
+  "commands": {
+    "fill-page": {
+      "suggested_key": { "default": "Alt+Shift+F" },
+      "description": "Fill the job application on this page"
+    },
+    "remember-all": {
+      "suggested_key": { "default": "Alt+Shift+R" },
+      "description": "Remember all answers on this page"
+    }
+  }
+}

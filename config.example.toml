@@ -1,0 +1,147 @@
+# Job Finder configuration.
+# Copy this file to config.toml (which git ignores) and fill in your own details:
+#     copy config.example.toml config.toml        (Windows)
+#     cp config.example.toml config.toml          (macOS/Linux)
+# API keys never go in this file; they are read from environment variables (see README).
+
+# Your resume (.pdf, .docx or .txt). A relative path is relative to this folder; resume.* is git-ignored.
+resume_path = 'resume.pdf'
+max_age_hours = 24          # only jobs posted within this window
+min_score = 25              # hide matches scoring below this (0-100)
+open_report = true          # open the HTML report in the browser when done
+hide_seen = true            # skip jobs already shown in a previous run
+
+[candidate]
+# Printed at the top of every cover letter.
+name = "Your Name"
+contact = "City, ST | 555-555-5555 | you@example.com | linkedin.com/in/your-profile"
+
+[salary]
+min_annual = 100000         # drop jobs whose posted pay range tops out below this (hourly is converted x2080)
+keep_unlisted = true        # keep jobs that don't list pay at all (most don't); set false to drop them
+
+[cover_letters]
+enabled = true
+# Each run creates <folder>/YYYY-MM-DD/ with one .docx letter per match plus the day's report.
+folder = '~/Desktop/Cover Letters'
+max_letters = 30            # cap per run (highest scores first)
+pdf = true                  # also save each letter as a PDF (Windows + Microsoft Word only)
+
+[search]
+# Titles you want. A job's title must match at least one (case-insensitive substring).
+titles = [
+  "devops", "site reliability", "sre", "platform engineer", "cloud engineer",
+  "infrastructure engineer", "systems engineer", "software engineer", "software developer",
+  "backend engineer", "full stack", "full-stack",
+]
+# Titles that score highest (your core role); other title matches still count, just less.
+core_titles = ["devops", "site reliability", "sre", "platform"]
+# Drop jobs whose title contains any of these.
+exclude_titles = [
+  "intern", "director", "vp ", "vp,", "vice president", "head of", "principal",
+  "sales", "account executive", "recruiter", "marketing",
+]
+# Drop postings from these companies (job-board spam, reposters).
+exclude_companies = []
+# Search terms sent to APIs that support search (Himalayas, Adzuna, USAJobs).
+queries = ["software engineer", "devops", "site reliability engineer", "platform engineer"]
+
+[skills]
+# Optional: extra skill terms (and weights 1-3) to look for in your resume and in job descriptions,
+# on top of the built-in list in jobfinder.py. Set a term to 0 to ignore it.
+# python = 3
+# kubernetes = 3
+# react = 2
+
+[location]
+remote_ok = true
+# Your home area, used by Adzuna/USAJobs for nearby on-site jobs ("" = remote only).
+home = "Springfield, Illinois"
+radius_miles = 40
+# On-site/hybrid jobs are kept only if their location mentions one of these (lowercase).
+local_terms = ["springfield, il", "chatham, il"]
+# Remote jobs restricted to regions are kept only if one listed region matches one of these.
+remote_regions = ["us", "usa", "united states", "united states of america", "north america", "worldwide", "anywhere", "global"]
+
+[sources]
+remoteok = true
+remotive = true
+himalayas = true
+# Company career boards (public ATS APIs). Add the company's board slug from its careers URL:
+#   boards.greenhouse.io/<slug>   jobs.lever.co/<slug>   jobs.ashbyhq.com/<slug>
+greenhouse = ["cloudflare", "datadog", "gitlab", "elastic", "mongodb", "twilio", "okta", "stripe", "pagerduty"]
+lever = ["palantir", "spotify"]
+ashby = ["ramp", "vercel", "linear", "supabase", "notion"]
+
+# --- Optional sources that need a free API key (set as environment variables, never in this file) ---
+# Adzuna (broad US coverage incl. on-site jobs near [location].home): https://developer.adzuna.com  -> ADZUNA_APP_ID, ADZUNA_APP_KEY
+# USAJobs (federal jobs):                                            https://developer.usajobs.gov  -> USAJOBS_API_KEY, USAJOBS_EMAIL
+# JSearch via RapidAPI (LinkedIn/Indeed/Glassdoor aggregate):        https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch -> JSEARCH_API_KEY
+
+[jsearch]
+# LinkedIn/Indeed/Glassdoor postings via RapidAPI (needs JSEARCH_API_KEY).
+# Every entry below (plus each [targets] company) is ONE request per run. Free tier = 200/month,
+# so keep the total at ~6 or fewer for a daily run.
+remote_queries = ["software engineer", "devops engineer"]
+local_queries = ["software engineer in Springfield, IL"]
+# Company searches (remote-friendly postings from that employer).
+companies = []
+
+[targets]
+# Employers you especially want. Their jobs are kept from ANY location (on-site included), use a wider
+# time window (repeats are still skipped), get a score boost, are always shown, and get a "Target" badge.
+# Each company is one JSearch request per run (needs JSEARCH_API_KEY).
+companies = []              # e.g. ["Example Corp", "Another Company"]
+# Extra employer-name fragments that count as a target (e.g. a legal name that differs from the brand).
+match_names = []
+max_age_hours = 72
+score_boost = 15
+# Titles to accept from target companies on top of [search].titles.
+extra_titles = ["software", "systems engineer", "cyber", "network"]
+exclude_titles = ["intern", "student", "manager", "director"]
+
+[ai]
+# If ANTHROPIC_API_KEY is set, Claude re-ranks the top matches against your resume and writes each cover letter.
+enabled = true
+model = "claude-opus-5-5"
+top_n = 40
+
+[letter]
+# Without ANTHROPIC_API_KEY, letters are assembled from the themes below: each job gets the
+# accomplishments whose terms best match its description. Write them in first person, from your resume.
+# The intro and gap notes also steer Claude-written letters.
+intro = "As a Senior Engineer at Example Corp,"        # starts the accomplishments paragraph ("" to skip)
+stack = "Python, Linux and AWS"                       # "my production experience is in ..." (gap paragraph)
+fallback_lead = "reliability"                         # theme whose hook opens the letter when nothing else fits
+default_themes = ["reliability", "automation"]        # used when a posting matches no theme terms
+# Extra sentence added when a posting needs a stack you lack (keys: AWS, GCP, Kubernetes, containers,
+# Python, Go, Java, JavaScript/TypeScript, Rust, Terraform, Ansible/Chef/Puppet, Linux, observability...).
+gap_notes = {}              # e.g. { Terraform = "I am currently studying for the Terraform Associate certification." }
+gap_close = "I would rather name these gaps plainly than overstate them. The engineering fundamentals are what transfer directly."
+
+# One table per theme. terms = words in a posting that make this accomplishment relevant.
+# hook = optional opening line when this theme leads; close = "bring that <close> to the team".
+[letter.themes.reliability]
+terms = ["sre", "site reliability", "reliability", "incident", "on-call", "uptime", "slo", "production"]
+sentence = "I own on-call for a service handling N requests per day and cut incident response time by N%."
+hook = "Keeping production services reliable is what I have spent the past N years doing."
+close = "production reliability ownership"
+
+[letter.themes.automation]
+terms = ["automation", "automate", "scripting", "toil", "tooling", "python"]
+sentence = "I automated a manual workflow that saved the team N hours per week."
+hook = "Replacing manual operational work with dependable automation runs through my whole career."
+close = "automation experience"
+
+# A theme marked last = true goes after the others (e.g. an earlier career or a clearance).
+# [letter.themes.earlier]
+# terms = ["network", "cisco"]
+# sentence = "Before my current role, I ..."
+# last = true
+
+# A hook-only theme can claim the opening for certain job titles (regular expressions):
+# [letter.themes.software]
+# hook = "Building and shipping production services is what I have done for the past N years."
+# close = "software engineering experience"
+# lead_if_title = 'software|developer|full.?stack|back.?end'
+# unless_title = 'devops|reliability|\bsre\b|platform'

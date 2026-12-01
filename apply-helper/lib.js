@@ -1,0 +1,213 @@
+// Field-description helpers shared by fill.js and capture.js (injected together).
+var JAH = (() => {
+  const AUTOCOMPLETE = {
+    "given-name": "firstName", "family-name": "lastName", "name": "fullName", "email": "email",
+    "tel": "phone", "tel-national": "phone", "street-address": "address", "address-line1": "address",
+    "address-level2": "city", "address-level1": "state", "postal-code": "zip", "country": "country",
+    "country-name": "country", "organization": "currentCompany", "organization-title": "currentTitle", "url": "website",
+  };
+  const ALT = {
+    "united states": ["us", "usa", "u.s.", "united states of america", "u.s.a."],
+    "yes": ["y", "true"], "no": ["n", "false"],
+  };
+  // US states, DC and territories: full name <-> postal abbreviation, matched in both directions.
+  const STATES = {
+    alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct",
+    delaware: "de", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il", indiana: "in", iowa: "ia",
+    kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi",
+    minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt", nebraska: "ne", nevada: "nv",
+    "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny", "north carolina": "nc",
+    "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa", "rhode island": "ri",
+    "south carolina": "sc", "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut", vermont: "vt",
+    virginia: "va", washington: "wa", "west virginia": "wv", wisconsin: "wi", wyoming: "wy",
+    "district of columbia": "dc", "puerto rico": "pr", guam: "gu", "u.s. virgin islands": "vi",
+    "american samoa": "as", "northern mariana islands": "mp",
+  };
+  for (const [name, ab] of Object.entries(STATES)) {
+    ALT[name] = [ab, ab.split("").join(".") + "."];   // "georgia" -> "ga", "g.a."
+    ALT[ab] = [name];                                   // "ga" -> "georgia"
+  }
+  ALT["washington dc"] = ALT["washington d.c."] = ["district of columbia", "dc"];
+  ALT["dc"].push("washington dc", "washington d.c.");
+  // Every spelling worth trying for a value (used when typing into searchable dropdowns too).
+  const alternatives = (value) => { const v = norm(value).replace(/\.$/, ""); return [v, ...(ALT[v] || [])]; };
+
+  const norm = (s) => (s || "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[_\[\]*:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const text = (n) => (n ? (n.innerText || n.textContent || "") : "");
+
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+
+  // Text of the question a field belongs to (fieldset legend, or the nearest label-like element above it).
+  function questionText(el) {
+    const fs = el.closest("fieldset");
+    if (fs) {
+      const lg = fs.querySelector("legend");
+      if (lg && text(lg).trim()) return text(lg);
+    }
+    let node = el;
+    for (let i = 0; i < 5 && node.parentElement; i++) {
+      node = node.parentElement;
+      const cand = node.querySelector(
+        ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], " +
+        ":scope > [id*='label' i], :scope > h3, :scope > h4, :scope > p, :scope > div > label");
+      const ownedElsewhere = cand && cand.htmlFor && cand.htmlFor !== el.id;
+      if (cand && !cand.contains(el) && !ownedElsewhere && text(cand).trim().length > 1) return text(cand);
+    }
+    return "";
+  }
+
+  // Everything that describes one input: its label(s), attributes, and (if weak) its question.
+  function describe(el) {
+    const parts = [];
+    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    const lb = el.getAttribute("aria-labelledby");
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    for (const a of ["aria-label", "placeholder", "title", "name", "id", "data-automation-id", "data-qa"]) {
+      const v = el.getAttribute(a);
+      if (v && !/^[0-9a-f-]{16,}$/i.test(v)) parts.push(v);
+    }
+    let d = norm(parts.join(" | "));
+    const hasHumanLabel = (el.labels && el.labels.length) || el.getAttribute("aria-label") ||
+      el.getAttribute("aria-labelledby") || el.getAttribute("placeholder");
+    if (!hasHumanLabel || d.replace(/[^a-z]/g, "").length < 4 || el.type === "radio" || el.type === "checkbox") {
+      d = norm(questionText(el)) + " | " + d;
+    }
+    return d;
+  }
+
+  // The question as a person reads it (label, aria text or placeholder), without ids/names, for saved answers.
+  function humanQuestion(el) {
+    if (el.type === "radio" || (el.type === "checkbox" && !(el.labels && el.labels.length))) {
+      return JAH_clean(questionText(el));
+    }
+    const parts = [];
+    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    const lb = el.getAttribute("aria-labelledby");
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    if (!parts.join("").trim()) parts.push(el.getAttribute("aria-label") || el.getAttribute("placeholder") || "");
+    let q = JAH_clean(parts.join(" "));
+    if (q.replace(/[^a-z]/g, "").length < 4) q = JAH_clean(questionText(el)) || JAH_clean(describe(el));
+    return q;
+  }
+  function JAH_clean(s) { return norm(s).replace(/\s*\|\s*/g, " ").slice(0, 160).trim(); }
+
+  // The question this field itself carries: its label(s), aria text, placeholder or title; for radio and
+  // checkbox groups, the group's question. Never ids/names. "" means a blank question -> not filled.
+  function ownQuestion(el) {
+    const parts = [];
+    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    const lb = el.getAttribute("aria-labelledby");
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    for (const a of ["aria-label", "placeholder", "title"]) parts.push(el.getAttribute(a) || "");
+    let q = norm(parts.join(" ")).replace(/\s*\|\s*/g, " ").trim();
+    if (q.replace(/[^a-z]/g, "").length < 3 || el.type === "radio" || el.type === "checkbox" || el.tagName !== "INPUT") {
+      q = (q + " " + norm(questionText(el))).trim();
+    }
+    return q;
+  }
+  const hasQuestion = (el) => ownQuestion(el).replace(/[^a-z]/g, "").length >= 3;
+
+  function optionLabel(el) {
+    if (el.labels && el.labels.length) return norm(text(el.labels[0]));
+    return norm(el.getAttribute("aria-label") || el.value || text(el.parentElement));
+  }
+
+  // Best matching option for a value, from a list of {label, el}.
+  // "Springfield, IL" -> { city: "springfield", names: ["illinois", "il"] } (null if not City, State).
+  function cityState(v) {
+    const m = v.match(/^(.+?),\s*([a-z .]+?)(,\s*(us|usa|united states))?$/);
+    if (!m) return null;
+    const st = m[2].replace(/\./g, "").trim();
+    const full = STATES[st] ? st : Object.keys(STATES).find((k) => STATES[k] === st);
+    return full ? { city: m[1].trim(), names: [full, STATES[full]] } : null;
+  }
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  function pickOption(options, value) {
+    const v = norm(value);
+    if (!v) return null;
+    const wants = alternatives(v);
+    const cs = cityState(v);
+    if (cs) {
+      const cityRx = new RegExp("^(city of )?" + esc(cs.city) + "\\b");
+      const stRx = new RegExp("(^|[^a-z])(" + cs.names.map(esc).join("|") + ")($|[^a-z])");
+      const hit = options.find((o) => o.label && cityRx.test(o.label) && stRx.test(o.label.replace(cityRx, "")));
+      if (hit) return hit;
+    }
+    const scored = [];
+    for (const o of options) {
+      const t = o.label;
+      if (!t) continue;
+      let s = 0;
+      const flat = (x) => x.replace(/[^a-z0-9]+/g, " ").trim();
+      // Every way forms say "I'd rather not answer" counts as the same answer.
+      const DECLINE = /decline|not (wish|want|like) to|don.?t (wish|want)|prefer not|choose not|rather not|not to (answer|disclose|say|self)/;
+      for (const w of wants) {
+        if (t === w) s = Math.max(s, 100);
+        else if (flat(t) === flat(w)) s = Math.max(s, 95);            // "self-identify" = "Self Identify"
+        else if (DECLINE.test(w) && DECLINE.test(t)) s = Math.max(s, 70);
+        else if (t.startsWith(w + " ") || t.startsWith(w + ",") || t.startsWith(w + ".")) s = Math.max(s, 80);
+        else if (w.length > 3 && t.includes(w)) s = Math.max(s, 60);
+        else if (w.length <= 3 && new RegExp("(^|[^a-z])" + w.replace(/\./g, "\\.") + "($|[^a-z])").test(t) &&
+                 t.split(/[^a-z.]+/).filter(Boolean).length <= 4) s = Math.max(s, 55);  // "Georgia (GA)", "GA-Georgia"
+        else if (t.length > 3 && w.includes(t)) s = Math.max(s, 50);
+      }
+      if (s) scored.push([s, o]);
+    }
+    scored.sort((a, b) => b[0] - a[0]);
+    return scored.length ? scored[0][1] : null;
+  }
+
+  function tokens(s) { return new Set(norm(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2)); }
+
+  function similar(a, b) {
+    const A = tokens(a), B = tokens(b);
+    if (!A.size || !B.size) return 0;
+    let inter = 0;
+    for (const w of A) if (B.has(w)) inter++;
+    return inter / Math.min(A.size, B.size);
+  }
+
+  // Which profile value (or saved answer) fits this field description?
+  function resolve(desc, el, profile, answers) {
+    if (JAH_NEVER.test(desc)) return null;   // pay questions: never answered
+    if (JAH_SKIP.test(desc)) return null;    // address line 2 etc.: always left for you
+    const rule = (f) => f.rx.test(desc) && !(f.not && f.not.test(desc));
+    const pre = JAH_FIELDS.find((f) => f.pre && rule(f));
+    if (pre) return { key: pre.key, value: profile[pre.key] || "" };  // blank -> not filled
+    for (const a of answers) {
+      if (a.q && (desc.includes(a.q) || (a.q.length > 15 && similar(desc, a.q) >= 0.8))) return { key: "saved answer", value: a.a };
+    }
+    const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).pop();
+    if (AUTOCOMPLETE[ac] && profile[AUTOCOMPLETE[ac]]) return { key: AUTOCOMPLETE[ac], value: profile[AUTOCOMPLETE[ac]] };
+    for (const f of JAH_FIELDS) {
+      if (!rule(f)) continue;
+      let value = profile[f.key] || "";
+      // Hispanic/Latino left blank but race says "decline" -> decline here too.
+      if (f.key === "hispanic" && !value && /decline|not wish|prefer not|don.?t wish|choose not/i.test(profile.race || "")) value = profile.race;
+      return { key: f.key, value };
+    }
+    return null;
+  }
+
+  function toast(msg, ok = true) {
+    const old = document.getElementById("jah-toast");
+    if (old) old.remove();
+    const t = document.createElement("div");
+    t.id = "jah-toast";
+    t.textContent = msg;
+    t.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;max-width:380px;padding:12px 14px;" +
+      "border-radius:8px;font:13px/1.4 system-ui,Segoe UI,sans-serif;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.25);" +
+      "white-space:pre-line;background:" + (ok ? "#1f6f43" : "#8a5a00");
+    document.documentElement.appendChild(t);
+    setTimeout(() => t.remove(), 7000);
+  }
+
+  return { norm, alternatives, text, visible, describe, questionText, humanQuestion, ownQuestion, hasQuestion, optionLabel, pickOption, resolve, toast };
+})();

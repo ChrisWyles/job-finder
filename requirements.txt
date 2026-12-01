@@ -1,0 +1,4 @@
+pypdf
+python-docx
+anthropic
+pywin32; sys_platform == "win32"

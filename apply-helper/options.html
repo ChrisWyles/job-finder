@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Apply Helper – Profile</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --mute:#5d6672; --line:#e3e6ea; --acc:#2457c5; --ok:#1f6f43; --danger:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1e24; --fg:#e8ebef; --mute:#9aa3ae; --line:#2a3038; --acc:#7aa2ff; --ok:#4cc27f; --danger:#f97066; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,Segoe UI,sans-serif; }
+  main { max-width:820px; margin:0 auto; padding:24px 16px 80px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 0 14px; font-size:13px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px 14px; }
+  label { display:block; font-size:12px; color:var(--mute); margin-bottom:3px; }
+  input[type=text], textarea { width:100%; box-sizing:border-box; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  textarea { min-height:38px; resize:vertical; }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--fg); font:inherit; cursor:pointer; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  button.del { color:var(--danger); padding:4px 10px; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px; }
+  th { color:var(--mute); font-weight:500; }
+  td textarea { min-height:32px; }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:10px 16px; display:flex; gap:10px; justify-content:center; align-items:center; }
+  #saved { color:var(--ok); font-size:13px; min-width:60px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Job Apply Helper</h1>
+  <p class="sub">Everything here is stored only in this browser (chrome.storage.local). Nothing is sent anywhere. Leave a field blank and the helper won't fill it.</p>
+
+  <section>
+    <h2>Resume</h2>
+    <p class="sub">Attached automatically to resume/CV upload fields.</p>
+    <div class="row">
+      <input type="file" id="resumeFile" accept=".pdf,.doc,.docx">
+      <span id="resumeName" class="sub" style="margin:0"></span>
+      <button id="resumeClear" class="del">Remove</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Profile</h2>
+    <p class="sub">EEO questions (gender, race, veteran, disability) are blank on purpose. Fill them with the exact wording you'd pick, e.g. "Decline to self-identify".</p>
+    <div class="grid" id="profile"></div>
+  </section>
+
+  <section>
+    <h2>Saved answers</h2>
+    <p class="sub">Checked before the profile. Add them here, or on any application: answer the question, right-click the field, then choose "Remember this answer". The question text only has to appear in, or closely match, the form's question.</p>
+    <table><thead><tr><th style="width:52%">Question contains</th><th>Answer</th><th></th></tr></thead><tbody id="answers"></tbody></table>
+    <div class="row" style="margin-top:10px"><button id="addAnswer">+ Add answer</button></div>
+  </section>
+
+  <section>
+    <h2>Filling</h2>
+    <label class="row" style="margin:0 0 6px"><input type="checkbox" id="overwrite"> Replace values already in the form (from Edge autofill or the site's resume parser) with your profile and saved answers</label>
+    <p class="sub">Replaced fields get a blue outline. Fields the helper has no answer for are left as they are, and an attached resume file is never swapped out.</p>
+    <h2 style="margin-top:14px">Edge autofill</h2>
+    <label class="row" style="margin:0"><input type="checkbox" id="pauseAutofill"> Pause Edge's address &amp; card autofill while the helper fills an application</label>
+    <p class="sub">Resumes automatically when you close that tab, after 30 minutes, or when Edge restarts, or right away from the toolbar popup. Saved passwords are not affected.</p>
+  </section>
+
+  <section>
+    <h2>Backup</h2>
+    <div class="row">
+      <button id="export">Export to file</button>
+      <label class="row" style="margin:0"><button id="importBtn" type="button">Import from file</button><input type="file" id="importFile" accept=".json" hidden></label>
+    </div>
+  </section>
+</main>
+<div class="bar"><button class="primary" id="save">Save</button><span id="saved"></span></div>
+<script src="defaults.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

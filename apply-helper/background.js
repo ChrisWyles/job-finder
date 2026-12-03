@@ -74,33 +74,51 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // The setting outlives a browser restart, the pause shouldn't.
 chrome.runtime.onStartup.addListener(resumeAutofill);
 
+// Run scripts in every frame we're allowed into. Asking for all frames at once fails outright if any
+// one frame is off-limits (a LastPass or hCaptcha frame, say), and iCIMS and others put the whole
+// form inside a frame. So inject frame by frame and skip only the ones that refuse.
+async function injectAll(tabId, files) {
+  let frames = [];
+  try {
+    frames = (await chrome.webNavigation.getAllFrames({ tabId })) || [];
+  } catch (e) { /* fall through to the single-call path */ }
+  const ids = frames.filter((f) => /^(https?|file):/.test(f.url) || f.url === "about:blank" || f.url === "about:srcdoc")
+    .map((f) => f.frameId);
+  if (!ids.length) {
+    try { return await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files }); }
+    catch (e) { return await chrome.scripting.executeScript({ target: { tabId }, files }); }
+  }
+  const runs = await Promise.allSettled(ids.map((frameId) =>
+    chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files })));
+  // Remember which page frames failed and why, so the popup can say so instead of failing silently.
+  const failed = [];
+  runs.forEach((r, i) => {
+    const f = frames.find((x) => x.frameId === ids[i]);
+    const host = (() => { try { return new URL(f.url).host; } catch (e) { return f.url; } })();
+    if (r.status === "rejected") failed.push(`${host}: ${String((r.reason && r.reason.message) || r.reason).slice(0, 120)}`);
+    else if (/^https?:/.test(f.url) && r.value[0] && r.value[0].result == null) failed.push(`${host}: the filler stopped with an error`);
+  });
+  const results = runs.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  results.failed = failed;
+  return results;
+}
+
 async function fillTab(tabId) {
   await pauseAutofill(tabId);
-  let results;
-  try {
-    results = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true }, files: ["defaults.js", "lib.js", "fill.js"],
-    });
-  } catch (e) {
-    // Some cross-origin frame we lack access to; fall back to the top frame.
-    results = await chrome.scripting.executeScript({ target: { tabId }, files: ["defaults.js", "lib.js", "fill.js"] });
-  }
+  const results = await injectAll(tabId, ["defaults.js", "lib.js", "fill.js"]);
   const sum = { fields: 0, filled: 0, attached: 0, needs: 0, replaced: 0 };
   for (const r of results || []) {
     if (!r.result) continue;
     for (const k of Object.keys(sum)) sum[k] += r.result[k] || 0;
   }
+  sum.failed = (results && results.failed) || [];
+  // Captcha/ad frames on other sites are expected to be off-limits; only mention them if nothing filled.
+  if (sum.filled) sum.failed = sum.failed.filter((f) => !/Cannot access contents/.test(f));
   return sum;
 }
 
 async function rememberAll(tabId) {
-  const files = ["defaults.js", "lib.js", "capture-all.js"];
-  let results;
-  try {
-    results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
-  } catch (e) {
-    results = await chrome.scripting.executeScript({ target: { tabId }, files });
-  }
+  const results = await injectAll(tabId, ["defaults.js", "lib.js", "capture-all.js"]);
   const sum = { added: 0, updated: 0, profile: 0, skipped: 0 };
   for (const r of results || []) {
     if (!r.result) continue;

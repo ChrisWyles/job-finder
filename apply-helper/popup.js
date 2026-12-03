@@ -20,7 +20,8 @@ btn.addEventListener("click", async () => {
     return;
   }
   if (!r.fields) {
-    status.textContent = "No form fields found here. If the form is on the next step, click Apply first.";
+    status.textContent = "No form fields found here. If the form is on the next step, click Apply first." +
+      (r.failed && r.failed.length ? ` (Couldn't reach: ${r.failed.join("; ")})` : "");
     status.className = "warn";
     return;
   }
@@ -29,6 +30,10 @@ btn.addEventListener("click", async () => {
     (r.replaced ? ` (replaced ${r.replaced} pre-filled, blue)` : "") +
     (r.needs ? `. ${r.needs} required still empty (amber).` : ".");
   status.className = r.needs ? "warn" : "ok";
+  if (r.failed && r.failed.length) {
+    status.textContent += ` Couldn't fill part of this page (${r.failed.join("; ")}).`;
+    status.className = "warn";
+  }
 });
 
 const rem = document.getElementById("remember");

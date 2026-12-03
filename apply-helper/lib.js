@@ -32,7 +32,9 @@ var JAH = (() => {
   // Every spelling worth trying for a value (used when typing into searchable dropdowns too).
   const alternatives = (value) => { const v = norm(value).replace(/\.$/, ""); return [v, ...(ALT[v] || [])]; };
 
+  // Lowercase, accents dropped ("Résumé" -> "resume"), punctuation and spacing tidied.
   const norm = (s) => (s || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .replace(/[_\[\]*:]+/g, " ")
@@ -40,6 +42,13 @@ var JAH = (() => {
     .trim();
 
   const text = (n) => (n ? (n.innerText || n.textContent || "") : "");
+  // A label's text, plus the text it points to with aria-labelledby (Rippling wraps the file box in a
+  // <label> whose visible text is "Drop or select..." and whose aria-labelledby names "Résumé").
+  const labelText = (l) => {
+    const lb = l.getAttribute && l.getAttribute("aria-labelledby");
+    const extra = lb ? lb.split(/\s+/).map((id) => text(document.getElementById(id))).join(" ") : "";
+    return (extra + " " + text(l)).trim();
+  };
 
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 
@@ -65,10 +74,10 @@ var JAH = (() => {
   // Everything that describes one input: its label(s), attributes, and (if weak) its question.
   function describe(el) {
     const parts = [];
-    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
     if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
-    for (const a of ["aria-label", "placeholder", "title", "name", "id", "data-automation-id", "data-qa"]) {
+    for (const a of ["aria-label", "placeholder", "title", "name", "id", "data-automation-id", "data-qa", "data-testid"]) {
       const v = el.getAttribute(a);
       if (v && !/^[0-9a-f-]{16,}$/i.test(v)) parts.push(v);
     }
@@ -87,7 +96,7 @@ var JAH = (() => {
       return JAH_clean(questionText(el));
     }
     const parts = [];
-    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
     if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
     if (!parts.join("").trim()) parts.push(el.getAttribute("aria-label") || el.getAttribute("placeholder") || "");
@@ -101,7 +110,7 @@ var JAH = (() => {
   // checkbox groups, the group's question. Never ids/names. "" means a blank question -> not filled.
   function ownQuestion(el) {
     const parts = [];
-    if (el.labels) for (const l of el.labels) parts.push(text(l));
+    if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
     if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
     for (const a of ["aria-label", "placeholder", "title"]) parts.push(el.getAttribute(a) || "");
@@ -166,23 +175,55 @@ var JAH = (() => {
 
   function tokens(s) { return new Set(norm(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2)); }
 
-  function similar(a, b) {
-    const A = tokens(a), B = tokens(b);
-    if (!A.size || !B.size) return 0;
+  // Share of the saved question's words that appear in the field's text. One-directional on purpose:
+  // a field labeled just "Phone" must not match a saved "Phone device type" question.
+  function covers(field, question) {
+    const Q = tokens(question), F = tokens(field);
+    if (!Q.size || !F.size) return 0;
     let inter = 0;
-    for (const w of A) if (B.has(w)) inter++;
-    return inter / Math.min(A.size, B.size);
+    for (const w of Q) if (F.has(w)) inter++;
+    return inter / Q.size;
+  }
+
+  // Can this field hold this answer at all? (A phone box can't take "Mobile".)
+  function fits(el, v) {
+    const t = String(el.type || "").toLowerCase(), s = String(v || "");
+    if (t === "tel") return (s.match(/\d/g) || []).length >= 7;
+    if (t === "email") return /@/.test(s);
+    if (t === "number") return /\d/.test(s);
+    return true;
   }
 
   // Which profile value (or saved answer) fits this field description?
+  // Is this field part of a work-history, education or reference entry? Those describe an employer,
+  // school or reference, not you, so your address/phone/city must never go there.
+  const HISTORY = /work.?history|work.?experience|employment.?history|job.?history|previous.?employ|prior.?employ|employer.?(address|phone|city|state|zip)|education.?history|educationhistory|references?|referee/;
+  const EDUCATION = /education|school|degree/;
+  function historySection(el) {
+    for (let n = el, i = 0; n && n.getAttribute && i < 8; n = n.parentElement, i++) {
+      const s = [n.id, n.getAttribute("name"), n.getAttribute("data-automation-id"), typeof n.className === "string" ? n.className : ""]
+        .join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+      if (HISTORY.test(s)) return EDUCATION.test(s) ? "education" : "work";
+    }
+    return "";
+  }
+
   function resolve(desc, el, profile, answers) {
     if (JAH_NEVER.test(desc)) return null;   // pay questions: never answered
     if (JAH_SKIP.test(desc)) return null;    // address line 2 etc.: always left for you
+    const hist = el && el.getAttribute ? historySection(el) : "";
+    if (hist) {
+      // Inside an education entry only the school/degree/field of study may come from your profile.
+      if (hist !== "education") return null;
+      const edu = JAH_FIELDS.find((f) => ["school", "degree", "discipline"].includes(f.key) && f.rx.test(desc) && !(f.not && f.not.test(desc)));
+      return edu ? { key: edu.key, value: profile[edu.key] || "" } : null;
+    }
     const rule = (f) => f.rx.test(desc) && !(f.not && f.not.test(desc));
     const pre = JAH_FIELDS.find((f) => f.pre && rule(f));
     if (pre) return { key: pre.key, value: profile[pre.key] || "" };  // blank -> not filled
     for (const a of answers) {
-      if (a.q && (desc.includes(a.q) || (a.q.length > 15 && similar(desc, a.q) >= 0.8))) return { key: "saved answer", value: a.a };
+      if (!a.q || !fits(el, a.a)) continue;
+      if (desc.includes(a.q) || (tokens(a.q).size >= 3 && covers(desc, a.q) >= 0.8)) return { key: "saved answer", value: a.a };
     }
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).pop();
     if (AUTOCOMPLETE[ac] && profile[AUTOCOMPLETE[ac]]) return { key: AUTOCOMPLETE[ac], value: profile[AUTOCOMPLETE[ac]] };

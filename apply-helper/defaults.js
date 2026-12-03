@@ -4,8 +4,8 @@
 // Questions about pay are NEVER answered, saved or learned (his standing rule).
 var JAH_NEVER = /\bpay\b|\bincome\b|\bearnings?\b|salary|salaries|compensation|\bcomp\b|rate of pay|pay ?rate|hourly rate|\bwages?\b|base pay|desired pay|expected pay|current pay|\bpay\b.{0,30}(expect|desire|requir|range|rate|looking)|(expect|desire|requir|target)\w*.{0,30}\bpay\b|how much .{0,40}(paid|earn|make)|\bote\b|on.target earnings|\$ ?amount|annual(ized)? (base|income|earnings)|income (expect|requir)/;
 
-// Fields that are never filled (left for you): address line 2 / apartment / suite.
-var JAH_SKIP = /address (line )?(2|two)\b|\baddress ?2\b|\bline 2\b|apartment|\bapt\b|\bsuite\b|unit (number|no|#)/;
+// Fields that are never filled (left for you): address line 2 / apartment / suite, secondary phone or email.
+var JAH_SKIP = /address (line )?(2|two)\b|\baddress ?2\b|\bline 2\b|apartment|\bapt\b|\bsuite\b|unit (number|no|#)|(secondary|alternat\w*|additional|second|other) ?(phone|telephone|tel|mobile|cell|e-?mail)/;
 
 var JAH_FIELDS = [
   // Preferred name comes first and beats the browser's autocomplete hint (pre: true), so it never gets your legal first name.

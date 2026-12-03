@@ -265,7 +265,7 @@ def src_jsearch(cfg) -> list[Job]:
                   "num_pages": 1, "country": "us"}
         if remote:
             params["work_from_home"] = "true"
-        data = fetch_json("https://jsearch.p.rapidapi.com/search-v2?" + urllib.parse.urlencode(params), hdr)
+        data = fetch_json("https://jsearch.p.rapidapi.com/search-v2?" + urllib.parse.urlencode(params), hdr, timeout=90)  # JSearch is often slow
         for d in (data.get("data") or {}).get("jobs", []):
             loc = ", ".join(x for x in (d.get("job_city"), d.get("job_state")) if x) or "USA"
             per = "/hr" if (d.get("job_salary_period") or "").upper() == "HOUR" else ""

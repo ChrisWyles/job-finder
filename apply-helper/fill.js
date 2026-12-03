@@ -3,8 +3,14 @@
   const store = await chrome.storage.local.get(["profile", "answers", "resume", "overwrite"]);
   // Replace values Edge autofill or the site's resume parser put in (on by default; switch in options).
   const overwrite = store.overwrite !== false;
-  // Same value apart from formatting? e.g. "(555) 010-0000" vs "555-010-0000" -> leave it alone.
-  const same = (a, b) => String(a || "").toLowerCase().replace(/[^a-z0-9]/g, "") === String(b || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  // Same value? Capitalization counts ("JANE" gets replaced with "Jane"), extra spaces don't.
+  // Number-like values (phones, ZIPs) only compare their digits: "(555) 010-0000" = "555-010-0000".
+  const same = (a, b) => {
+    const A = String(a || "").trim(), B = String(b || "").trim();
+    const digits = (s) => s.replace(/\D/g, "");
+    if (!/[a-z]/i.test(A + B)) return digits(A) === digits(B);
+    return A.replace(/\s+/g, " ") === B.replace(/\s+/g, " ");
+  };
   const profile = { ...JAH_DEFAULT_PROFILE, ...(store.profile || {}) };
   const answers = store.answers || [];
   const resume = store.resume || null;
@@ -13,6 +19,7 @@
   const GREEN = "2px solid #2e9d5b", AMBER = "2px solid #e0a020", BLUE = "2px solid #2f6fe0";
   let filled = 0, attached = 0, replaced = 0;
   const filledKeys = [];
+  const typed = new Map();   // plain text fields we set -> the value we set
 
   function setValue(el, v) {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
@@ -167,79 +174,100 @@
   }
 
   const SKIP_TYPES = new Set(["hidden", "submit", "button", "image", "reset", "password", "search"]);
+  // Answers that are free text even when the box offers suggestions (never pick a "closest" option for these).
+  const FREE_TEXT = new Set(["address", "zip", "county", "firstName", "lastName", "fullName", "preferredName", "email", "phone"]);
   const isCombo = (el) => el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list" ||
     el.getAttribute("aria-haspopup") === "listbox";
   // A native <select> hidden behind a styled widget (select2, chosen, bootstrap-select...).
   const enhancedSelect = (el) => el.tagName === "SELECT" && !JAH.visible(el) && el.parentElement && JAH.visible(el.parentElement);
-  const fields = [...document.querySelectorAll("input, textarea, select")].filter((el) =>
+  const collect = () => [...document.querySelectorAll("input, textarea, select")].filter((el) =>
     !SKIP_TYPES.has(el.type) && !el.disabled && (!el.readOnly || isCombo(el)) && !el.closest("#jah-toast") &&
     (el.type === "file" || JAH.visible(el) || enhancedSelect(el)));
 
+  // Filling one answer can reveal more questions (UKG keeps the address block collapsed until a
+  // Country is chosen; other forms add follow-ups after a Yes). So after each pass that changed
+  // something, wait for the page to update and fill any fields that have newly appeared.
+  const fields = [];
   const doneGroups = new Set();
   let blank = 0;
-  for (const el of fields) {
-    try {
-      // Blank question (no label, aria text, placeholder or group question): leave it alone.
-      if (el.type !== "file" && !JAH.hasQuestion(el)) { blank++; continue; }
-      const desc = JAH.describe(el);
+  for (let pass = 0; pass < 4; pass++) {
+    const batch = collect().filter((el) => !fields.includes(el));
+    if (!batch.length) break;
+    fields.push(...batch);
+    const changedBefore = filled + replaced;
+    for (const el of batch) {
+      try {
+        // Blank question (no label, aria text, placeholder or group question): leave it alone.
+        if (el.type !== "file" && !JAH.hasQuestion(el)) { blank++; continue; }
+        const desc = JAH.describe(el);
 
-      if (el.type === "file") {
-        if (/resume|\bcv\b|curriculum/.test(desc) || (!/cover/.test(desc) && fields.filter((f) => f.type === "file").length === 1)) {
-          if (await attachResume(el)) { attached++; (el.closest("div") || el).style.outline = GREEN; }
+        if (el.type === "file") {
+          if (/resume|\bcv\b|curriculum/.test(desc) || (!/cover/.test(desc) && fields.filter((f) => f.type === "file").length === 1)) {
+            if (await attachResume(el)) { attached++; (el.closest("div") || el).style.outline = GREEN; }
+          }
+          continue;
         }
-        continue;
-      }
 
-      if (el.type === "radio") {
-        const groupKey = el.name || JAH.questionText(el);
-        if (doneGroups.has(groupKey)) continue;
-        doneGroups.add(groupKey);
-        const group = el.name ? fields.filter((f) => f.type === "radio" && f.name === el.name) : [el];
-        const had = group.some((g) => g.checked);
-        if (had && !overwrite) continue;
+        if (el.type === "radio") {
+          const groupKey = el.name || JAH.questionText(el);
+          if (doneGroups.has(groupKey)) continue;
+          doneGroups.add(groupKey);
+          const group = el.name ? fields.filter((f) => f.type === "radio" && f.name === el.name) : [el];
+          const had = group.some((g) => g.checked);
+          if (had && !overwrite) continue;
+          const r = JAH.resolve(desc, el, profile, answers);
+          if (!r || !r.value) continue;
+          const hit = JAH.pickOption(group.map((g) => ({ label: JAH.optionLabel(g), el: g })), r.value);
+          if (hit && !hit.el.checked) { hit.el.click(); mark(hit.el.closest("label") || hit.el, r.key, had); }
+          continue;
+        }
+
+        if (el.type === "checkbox") {
+          const r = JAH.resolve(desc, el, profile, answers);
+          if (r && ["workAuth", "over18", "saved answer"].includes(r.key) && /^y/i.test(r.value) && !el.checked) { el.click(); mark(el, r.key); }
+          continue;
+        }
+
         const r = JAH.resolve(desc, el, profile, answers);
         if (!r || !r.value) continue;
-        const hit = JAH.pickOption(group.map((g) => ({ label: JAH.optionLabel(g), el: g })), r.value);
-        if (hit && !hit.el.checked) { hit.el.click(); mark(hit.el.closest("label") || hit.el, r.key, had); }
-        continue;
-      }
 
-      if (el.type === "checkbox") {
-        const r = JAH.resolve(desc, el, profile, answers);
-        if (r && ["workAuth", "over18", "saved answer"].includes(r.key) && /^y/i.test(r.value) && !el.checked) { el.click(); mark(el, r.key); }
-        continue;
-      }
-
-      const r = JAH.resolve(desc, el, profile, answers);
-      if (!r || !r.value) continue;
-
-      if (el.tagName === "SELECT") {
-        const had = el.selectedIndex > 0 && !!el.value;
-        if (had && !overwrite) continue;
-        const opts = [...el.options].filter((o) => o.value !== "").map((o) => ({ label: JAH.norm(o.text), el: o }));
-        const hit = JAH.pickOption(opts, r.value);
-        if (hit && !hit.el.selected) {
-          setValue(el, hit.el.value);
-          mark(JAH.visible(el) ? el : el.parentElement, r.key, had);
+        if (el.tagName === "SELECT") {
+          const had = el.selectedIndex > 0 && !!el.value;
+          if (had && !overwrite) continue;
+          const opts = [...el.options].filter((o) => o.value !== "").map((o) => ({ label: JAH.norm(o.text), el: o }));
+          const hit = JAH.pickOption(opts, r.value);
+          if (hit && !hit.el.selected) {
+            setValue(el, hit.el.value);
+            mark(JAH.visible(el) ? el : el.parentElement, r.key, had);
+          }
+          continue;
         }
-        continue;
-      }
 
-      if (isCombo(el)) {
-        const cur = shownValue(el);
-        if (cur && (!overwrite || same(cur, r.value) || JAH.pickOption([{ label: JAH.norm(cur), el }], r.value))) continue;
-        const want = r.key === "city" && profile.state ? `${r.value}, ${profile.state}` : r.value;
-        if (await chooseFromDropdown(el, want)) mark(el.closest("[class*='control' i]") || el, r.key, !!cur);
-        continue;
-      }
+        if (isCombo(el)) {
+          const cur = shownValue(el);
+          if (cur && (!overwrite || same(cur, r.value) || JAH.pickOption([{ label: JAH.norm(cur), el }], r.value))) continue;
+          const want = r.key === "city" && profile.state ? `${r.value}, ${profile.state}` : r.value;
+          if (await chooseFromDropdown(el, want)) { mark(el.closest("[class*='control' i]") || el, r.key, !!cur); continue; }
+          // Free-text boxes with suggestions (address lookups): no suggestion matched, so type the plain value.
+          if (FREE_TEXT.has(r.key) && el.tagName === "INPUT" && !el.readOnly) {
+            setValue(el, r.value);
+            typed.set(el, r.value);
+            mark(el, r.key, !!cur);
+          }
+          continue;
+        }
 
-      const had = !!(el.value && el.value.trim());
-      if (had && (!overwrite || same(el.value, r.value))) continue;
-      setValue(el, r.value);
-      mark(el, r.key, had);
-    } catch (e) {
-      console.warn("[Job Apply Helper]", e);
+        const had = !!(el.value && el.value.trim());
+        if (had && (!overwrite || same(el.value, r.value))) continue;
+        setValue(el, r.value);
+        typed.set(el, r.value);
+        mark(el, r.key, had);
+      } catch (e) {
+        console.warn("[Job Apply Helper]", e);
+      }
     }
+    if (filled + replaced === changedBefore) break;
+    await sleep(700);
   }
 
   // ---- Dropdowns that aren't inputs at all (Workday's buttons, ARIA div/span comboboxes) ----------
@@ -292,6 +320,13 @@
       mark(g, r.key, had);
     } catch (e) {
       console.warn("[Job Apply Helper]", e);
+    }
+  }
+
+  if (typed.size) {
+    await sleep(600);
+    for (const [el, v] of typed) {
+      if (el.isConnected && !same(el.value, v)) { setValue(el, v); el.style.outline = BLUE; }
     }
   }
 

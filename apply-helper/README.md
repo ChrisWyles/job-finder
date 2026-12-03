@@ -23,12 +23,30 @@ Fills job applications from your saved profile, attaches your resume, and learns
 
 ## Never filled
 - **Address line 2, apartment and suite fields** are always left for you.
+- **Secondary, alternate or additional phone and email fields** are left blank.
 - **Blank questions:** fields with no label, placeholder or question text are left alone. They're never guessed from a nearby label or a hidden field name.
 - **Preferred first name** is its own profile field. It's left blank unless you set it, and it never gets your legal first name.
 - **"Are you Hispanic/Latino?"** has its own profile field. If you leave it blank and your race answer is a "decline", it declines here too.
 
 ## Never filled: pay
 Questions about salary, pay rate, compensation, wages, income or earnings are **never** filled, saved or learned. This applies to text boxes, dropdowns and buttons, and saved answers can't override it. Any pay answer stored from earlier is deleted when the extension reloads.
+
+## Replacing pre-filled values
+- Capitalization counts: a resume parser's "JANE" is replaced with your "Jane". Phone numbers and ZIPs compare only their digits, so "(555) 010-0000" and "555-010-0000" are the same.
+- Address boxes that suggest matches as you type get your full address when no suggestion matches.
+- About half a second after filling, the helper checks what it typed. If the page cleared or reverted a value (a resume parser finishing late, a State change wiping the ZIP), it puts yours back.
+
+## Work history, education and references
+Your address, phone, city and other details are never put into an employer, school or reference entry (for example the employer address boxes Paylocity builds from your resume). In education entries only school, degree and field of study come from your profile.
+
+## Forms inside frames
+Some sites (iCIMS and others) put the whole application inside an embedded frame. The helper fills each frame of the page separately, so a frame it isn't allowed into (a captcha, a password manager's button) doesn't stop the rest. This uses Edge's `webNavigation` permission to list the page's frames; Edge describes it as "read your browsing history", but the helper only uses it to find the frames of the tab you asked it to fill. If part of a page can't be filled, the popup says which site and why.
+
+## Saved answers vs. your profile
+A saved answer is only used when most of its question's words appear in the field's own question, and only if it fits the field (a phone box never gets "Mobile").
+
+## Fields that appear while filling
+Some forms reveal questions only after an earlier answer. UKG (UltiPro) keeps the address block hidden until a Country is chosen, and other forms add follow-up questions after a Yes. After each pass that changes something, the filler waits briefly and fills any fields that have appeared, up to 4 passes.
 
 ## Tested on real Greenhouse forms
 The fill was checked on live Greenhouse applications (PagerDuty, GitLab, Twilio, and the embedded form) in Edge. Dropdowns, EEO questions, sponsorship and work authorization, country, and the city search ("City, ST" picks that city in that state, not a same-named city elsewhere) all fill. "I'd rather not answer" options match each other in any wording ("Decline to self-identify" = "I don't wish to answer").

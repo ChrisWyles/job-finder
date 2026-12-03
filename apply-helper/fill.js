@@ -225,6 +225,8 @@
         if (el.type === "checkbox") {
           const r = JAH.resolve(desc, el, profile, answers);
           if (r && ["workAuth", "over18", "saved answer"].includes(r.key) && /^y/i.test(r.value) && !el.checked) { el.click(); mark(el, r.key); }
+          // "I have a preferred name": tick it when your preferred name differs from your legal first name.
+          else if (r && r.key === "preferredName" && r.value && !same(r.value, profile.firstName) && !el.checked) { el.click(); filled++; mark(el, r.key); }
           continue;
         }
 

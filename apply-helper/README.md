@@ -26,6 +26,7 @@ Fills job applications from your saved profile, attaches your resume, and learns
 - **Secondary, alternate or additional phone and email fields** are left blank.
 - **Blank questions:** fields with no label, placeholder or question text are left alone. They're never guessed from a nearby label or a hidden field name.
 - **Preferred first name** is its own profile field. It's left blank unless you set it, and it never gets your legal first name.
+  When it differs from your first name, the helper ticks "I have a preferred name" (Workday) and fills the preferred-name boxes; a preferred *last* name gets your last name. Remember all never saves your preferred name as your legal first name.
 - **"Are you Hispanic/Latino?"** has its own profile field. If you leave it blank and your race answer is a "decline", it declines here too.
 
 ## Never filled: pay

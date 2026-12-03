@@ -10,7 +10,8 @@ var JAH_SKIP = /address (line )?(2|two)\b|\baddress ?2\b|\bline 2\b|apartment|\b
 var JAH_FIELDS = [
   // Preferred name comes first and beats the browser's autocomplete hint (pre: true), so it never gets your legal first name.
   { key: "preferredName", label: "Preferred first name", pre: true,
-    rx: /preferred (first )?name|name (you.?d|you would) prefer|prefer(red)? .{0,25}\bname\b|\bnick ?name\b|name you (prefer|go by)|\bgo(es)? by\b/ },
+    rx: /preferred (first )?name|name (you.?d|you would) prefer|prefer(red)? .{0,25}\bname\b|\bnick ?name\b|name you (prefer|go by)|\bgo(es)? by\b/,
+    not: /\b(last|family|sur|middle)\s*name\b|lastname|surname/ },
   { key: "firstName", label: "First name", rx: /\b(first|given)\s*name\b|\bfname\b|firstname/ },
   { key: "lastName", label: "Last name", rx: /\b(last|family|sur)\s*name\b|\blname\b|lastname|surname/ },
   { key: "email", label: "Email", rx: /e[- ]?mail/ },

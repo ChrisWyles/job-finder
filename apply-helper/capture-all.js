@@ -113,6 +113,12 @@
       const p = JAH.resolve(desc, it.el, profile, []);
       if (p && p.key !== "saved answer" && it.el.type !== "checkbox") {
         if (!plausible(p.key, value)) { rejected++; continue; }   // e.g. "+1" for Country: ignore, don't learn it
+        // A form that pre-filled your legal name with your preferred name ("Teddy" for "Theodore")
+        // must not overwrite your legal name in the profile.
+        const nick = (profile.preferredName || "").trim().toLowerCase();
+        const last = (profile.lastName || "").trim().toLowerCase();
+        if (nick && profile.firstName && ((p.key === "firstName" && value.toLowerCase() === nick) ||
+            (p.key === "fullName" && value.toLowerCase() === `${nick} ${last}`))) { rejected++; continue; }
         if (!(p.key in profileSet)) profileSet[p.key] = value;
         continue;
       }

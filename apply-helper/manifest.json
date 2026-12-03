@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Apply Helper",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "description": "Fills job application forms from your saved profile, attaches your resume, and remembers answers to recurring questions. Data stays in your browser.",
   "permissions": ["storage", "activeTab", "scripting", "contextMenus", "privacy", "alarms", "webNavigation"],
   "host_permissions": [

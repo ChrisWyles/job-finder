@@ -64,6 +64,15 @@ Set one on Windows with `setx NAME value` and open a new terminal; on macOS/Linu
 
 JSearch budget: each `[jsearch]` query and each `[targets]` company is one request per run. The free tier is 200 requests a month, so keep it to about 6 per daily run.
 
+## Privacy and security
+
+- **Your data stays out of git.** `config.toml` (name, contact line, letter themes), your resume, `seen.json`, `output/`, `private/`, logs, `.env` files and every `.pdf`/`.docx` are in `.gitignore`. Start from `config.example.toml`. Before committing, search the diff for your name, email, phone and city.
+- **API keys are environment variables only** (`JSEARCH_API_KEY`, `ANTHROPIC_API_KEY`, `ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, `USAJOBS_API_KEY`/`USAJOBS_EMAIL`). Never put them in a config file.
+- **Job boards are untrusted input.** Report links are limited to `http(s)`. CSV cells that start with `=`, `+`, `-` or `@` are stored as text, so Excel won't run them as formulas. Letter file names are stripped of path characters.
+- **Sites without an API** are read politely: only pages their robots.txt allows, one listing page at a time, and job pages only for new, matching postings (capped by `detail_limit`).
+- **The `jobletter:` link handler** can be started by any web page, but the browser asks first. It accepts only a date and a job key, checked strictly. It can only write a letter for a job already saved in that day's `_jobs.json` by your own run. To remove it, delete `HKCU\Software\Classes\jobletter`.
+- **Cover letters and the report** are written to your own folder (`[cover_letters].folder`) and never uploaded anywhere.
+
 ## Run it daily (Windows Task Scheduler)
 
 From this folder in PowerShell:

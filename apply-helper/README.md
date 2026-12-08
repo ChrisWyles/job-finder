@@ -76,6 +76,15 @@ It never forces autofill on. It just stops overriding your setting. You can turn
 ## Works best on
 Greenhouse, Lever, Ashby, Workday, SmartRecruiters, iCIMS, Workable, Jobvite, BambooHR and Eightfold forms, including when they're embedded on a company's own site. It works on most other sites too.
 
+## Privacy and security
+
+- Your profile, saved answers and resume are stored only in this browser (`chrome.storage.local`). The extension makes no network requests and has no server.
+- Host permissions cover the common applicant tracking systems. On other sites it runs only when you click it (`activeTab`).
+- Passwords, SSNs, dates of birth, card and bank numbers, driver's license and passport numbers and one-time codes are never saved by Remember all. Pay and salary questions are never filled or saved.
+- Filling covers every frame of the tab, because some career sites (iCIMS, for example) put the form in a frame from another domain. So only click Fill on an application page you trust. A third-party frame with matching fields (name, email, phone) would be filled too.
+- The `privacy` permission is used only to pause Edge's address and card autofill while you fill a form. Resuming hands the setting back to whatever you had.
+- Don't commit an exported profile. The repo's `.gitignore` keeps `private/` out of git.
+
 ## Limits
 - Cover letters are per-job, so upload those yourself. They're in `Desktop\Cover Letters\<date>\`.
 - Free-text essay questions are left for you.

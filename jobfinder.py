@@ -688,6 +688,21 @@ def age(dt: datetime) -> str:
     return f"{max(0, int(h * 60))}m ago" if h < 1 else f"{int(h)}h ago"
 
 
+def safe_url(url: str) -> str:
+    """Job links come from job boards: only http(s) links go in the report (never javascript: or file:)."""
+    return url if re.match(r"https?://", url or "", re.I) else "#"
+
+
+def csv_cell(v):
+    """Text from job boards starting with = + - @ would run as an Excel formula; store it as plain text."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
+def csv_value(v: str) -> str:
+    """Undo csv_cell when an earlier CSV of the same day is read back."""
+    return v[1:] if isinstance(v, str) and v[:1] == "'" and v[1:2] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_dir: Path | None = None) -> Path:
     OUT.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
@@ -697,6 +712,7 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
         have = {j.key for j in jobs}
         with prior_csv.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
+                r = {k: csv_value(v) for k, v in r.items()}
                 old = Job(r["source"], r["title"], r["company"], r["location"], r["url"],
                           datetime.fromisoformat(r["posted_utc"]), salary=r["salary"], score=int(r["score"] or 0),
                           matched=[m for m in r["matched_skills"].split("; ") if m], ai_reason=r["ai_reason"],
@@ -711,8 +727,8 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
         w.writerow(["score", "title", "company", "location", "posted_utc", "salary", "source", "url", "matched_skills",
                     "ai_reason", "cover_letter", "target"])
         for j in jobs:
-            w.writerow([j.score, j.title, j.company, j.location, j.posted.isoformat(), j.salary, j.source, j.url,
-                        "; ".join(j.matched), j.ai_reason, j.letter, int(j.target)])
+            w.writerow([csv_cell(x) for x in (j.score, j.title, j.company, j.location, j.posted.isoformat(), j.salary,
+                        j.source, j.url, "; ".join(j.matched), j.ai_reason, j.letter, int(j.target))])
 
     def row(j: Job) -> str:
         e = html.escape
@@ -731,7 +747,7 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
         letter = f"<div class=letter>{' '.join(links)}</div>" if links else ""
         return (f"<article><div class='score {cls}'>{j.score}</div><div class=body>"
                 f"{'<span class=tgt>★ Target</span> ' if j.target else ''}"
-                f"<a href='{e(j.url)}' target=_blank rel=noopener>{e(j.title)}</a>"
+                f"<a href='{e(safe_url(j.url))}' target=_blank rel=noopener>{e(j.title)}</a>"
                 f"<div class=meta>{e(j.company)} · {e(j.location)}{sal} · {age(j.posted)} · {e(j.source)}</div>"
                 f"{reason}<div class=chips>{chips}</div>{letter}</div></article>")
 

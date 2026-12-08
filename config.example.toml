@@ -67,6 +67,17 @@ remote_regions = ["us", "usa", "united states", "united states of america", "nor
 remoteok = true
 remotive = true
 himalayas = true
+# Job boards without an API, read from their listing pages (only pages their robots.txt allows). Job pages are
+# opened only for new postings with a wanted title, at most detail_limit per site per run.
+builtin = true                               # builtin.com remote jobs
+builtin_categories = ["dev-engineering"]     # builtin.com/jobs/remote/<category>
+builtin_pages = 10
+remote100k = true                            # remote100k.com (remote jobs paying $100k+)
+remote100k_categories = ["engineering"]      # remote100k.com/remote-jobs/<category>
+flexa = true                                 # flexa.careers US remote jobs
+flexa_pages = 2
+nodesk = true                                # nodesk.co remote jobs (RSS)
+detail_limit = 40
 # Company career boards (public ATS APIs). Add the company's board slug from its careers URL:
 #   boards.greenhouse.io/<slug>   jobs.lever.co/<slug>   jobs.ashbyhq.com/<slug>
 greenhouse = ["cloudflare", "datadog", "gitlab", "elastic", "mongodb", "twilio", "okta", "stripe", "pagerduty"]

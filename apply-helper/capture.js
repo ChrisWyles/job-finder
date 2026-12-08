@@ -1,13 +1,14 @@
 // Injected by the "Remember this answer" context-menu item: saves the focused field's question + answer.
 (async () => {
-  const el = document.activeElement;
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
     JAH.toast("Click into the field (or select the option) first, then right-click it and choose \"Remember this answer\".", false);
     return { saved: false };
   }
   let value = "";
   if (el.type === "radio" || el.type === "checkbox") {
-    const group = el.name ? [...document.querySelectorAll("input")].filter((i) => i.name === el.name) : [el];
+    const group = el.name ? [...el.getRootNode().querySelectorAll("input")].filter((i) => i.name === el.name) : [el];
     const checked = group.find((g) => g.checked);
     value = checked ? JAH.text(checked.labels && checked.labels[0]) || checked.value : "";
   } else if (el.tagName === "SELECT") {

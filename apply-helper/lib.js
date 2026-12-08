@@ -42,11 +42,35 @@ var JAH = (() => {
     .trim();
 
   const text = (n) => (n ? (n.innerText || n.textContent || "") : "");
+
+  // Like document.querySelectorAll, but also looks inside open shadow roots (SmartRecruiters and
+  // other web-component forms keep every input inside one).
+  function deepAll(sel, root = document) {
+    const out = [...root.querySelectorAll(sel)];
+    for (const n of root.querySelectorAll("*")) if (n.shadowRoot) out.push(...deepAll(sel, n.shadowRoot));
+    return out;
+  }
+  // A US phone number without its "+1" country code: "+1 555-010-0000" -> "555-010-0000".
+  // Phone boxes want the national number (Workday rejects "+1 ..."). Other numbers are left as they are.
+  function nationalPhone(v) {
+    const s = String(v || "").trim(), d = s.replace(/\D/g, "");
+    if (d.length !== 11 || d[0] !== "1") return s;
+    const rest = s.replace(/^\+?\s*1(?=\D)[\s.\-)]*/, "").replace(/^\(\s*1\s*\)\s*/, "").trim();
+    return rest.replace(/\D/g, "").length === 10 ? rest : `${d.slice(1, 4)}-${d.slice(4, 7)}-${d.slice(7)}`;
+  }
+
+  // getElementById from the element's own root (a shadow root has its own ids), then the page.
+  const byId = (el, id) => {
+    const root = el && el.getRootNode ? el.getRootNode() : document;
+    return (root.getElementById && root.getElementById(id)) || document.getElementById(id);
+  };
+  // The parent element, stepping out of a shadow root to its host.
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
   // A label's text, plus the text it points to with aria-labelledby (Rippling wraps the file box in a
   // <label> whose visible text is "Drop or select..." and whose aria-labelledby names "Résumé").
   const labelText = (l) => {
     const lb = l.getAttribute && l.getAttribute("aria-labelledby");
-    const extra = lb ? lb.split(/\s+/).map((id) => text(document.getElementById(id))).join(" ") : "";
+    const extra = lb ? lb.split(/\s+/).map((id) => text(byId(l, id))).join(" ") : "";
     return (extra + " " + text(l)).trim();
   };
 
@@ -60,8 +84,8 @@ var JAH = (() => {
       if (lg && text(lg).trim()) return text(lg);
     }
     let node = el;
-    for (let i = 0; i < 5 && node.parentElement; i++) {
-      node = node.parentElement;
+    for (let i = 0; i < 5 && up(node); i++) {
+      node = up(node);
       const cand = node.querySelector(
         ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], " +
         ":scope > [id*='label' i], :scope > h3, :scope > h4, :scope > p, :scope > div > label");
@@ -76,7 +100,7 @@ var JAH = (() => {
     const parts = [];
     if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
-    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(byId(el, id)));
     for (const a of ["aria-label", "placeholder", "title", "name", "id", "data-automation-id", "data-qa", "data-testid"]) {
       const v = el.getAttribute(a);
       if (v && !/^[0-9a-f-]{16,}$/i.test(v)) parts.push(v);
@@ -98,7 +122,7 @@ var JAH = (() => {
     const parts = [];
     if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
-    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(byId(el, id)));
     if (!parts.join("").trim()) parts.push(el.getAttribute("aria-label") || el.getAttribute("placeholder") || "");
     let q = JAH_clean(parts.join(" "));
     if (q.replace(/[^a-z]/g, "").length < 4) q = JAH_clean(questionText(el)) || JAH_clean(describe(el));
@@ -112,7 +136,7 @@ var JAH = (() => {
     const parts = [];
     if (el.labels) for (const l of el.labels) parts.push(labelText(l));
     const lb = el.getAttribute("aria-labelledby");
-    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(document.getElementById(id)));
+    if (lb) for (const id of lb.split(/\s+/)) parts.push(text(byId(el, id)));
     for (const a of ["aria-label", "placeholder", "title"]) parts.push(el.getAttribute(a) || "");
     let q = norm(parts.join(" ")).replace(/\s*\|\s*/g, " ").trim();
     if (q.replace(/[^a-z]/g, "").length < 3 || el.type === "radio" || el.type === "checkbox" || el.tagName !== "INPUT") {
@@ -250,5 +274,5 @@ var JAH = (() => {
     setTimeout(() => t.remove(), 7000);
   }
 
-  return { norm, alternatives, text, visible, describe, questionText, humanQuestion, ownQuestion, hasQuestion, optionLabel, pickOption, resolve, toast };
+  return { norm, alternatives, text, visible, deepAll, byId, nationalPhone, describe, questionText, humanQuestion, ownQuestion, hasQuestion, optionLabel, pickOption, resolve, toast };
 })();

@@ -43,6 +43,15 @@ Your address, phone, city and other details are never put into an employer, scho
 ## Forms inside frames
 Some sites (iCIMS and others) put the whole application inside an embedded frame. The helper fills each frame of the page separately, so a frame it isn't allowed into (a captcha, a password manager's button) doesn't stop the rest. This uses Edge's `webNavigation` permission to list the page's frames; Edge describes it as "read your browsing history", but the helper only uses it to find the frames of the tab you asked it to fill. If part of a page can't be filled, the popup says which site and why.
 
+## Forms built from web components
+Some sites (SmartRecruiters) keep every field inside shadow DOM, which a normal page search can't see. The helper looks inside open shadow roots, so those fields are filled and remembered like any other.
+
+## Phone numbers
+US numbers are typed without the "+1" country code ("555-010-0000"), since forms like Workday reject it. A "+1" already on the form is replaced, and Remember all saves your number without it.
+
+## Resume upload boxes
+Upload boxes often just say "Choose a file". When the label doesn't name the resume, the helper checks the containers around the box (for example SmartRecruiters' `resume-upload`). Boxes that "apply with" or "autofill from" your resume are skipped: the site would parse the file and overwrite the form.
+
 ## Saved answers vs. your profile
 A saved answer is only used when most of its question's words appear in the field's own question, and only if it fits the field (a phone box never gets "Mobile").
 

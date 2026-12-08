@@ -12,6 +12,7 @@
     return A.replace(/\s+/g, " ") === B.replace(/\s+/g, " ");
   };
   const profile = { ...JAH_DEFAULT_PROFILE, ...(store.profile || {}) };
+  profile.phone = JAH.nationalPhone(profile.phone);   // never type the "+1" country code
   const answers = store.answers || [];
   const resume = store.resume || null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,11 +69,11 @@
     }
     let opts = [];
     for (const id of ids) {
-      const box = document.getElementById(id);
+      const box = JAH.byId(trigger, id);
       if (box) opts.push(...box.querySelectorAll("[role='option']"));
     }
-    if (!opts.length && trigger.id) opts = [...document.querySelectorAll(`[id^="react-select-${trigger.id}-option"]`)];
-    if (!opts.length && !ownOnly) opts = [...document.querySelectorAll("[role='option'], .select2-results__option, li.active-result")];
+    if (!opts.length && trigger.id) opts = JAH.deepAll(`[id^="react-select-${trigger.id}-option"]`);
+    if (!opts.length && !ownOnly) opts = JAH.deepAll("[role='option'], .select2-results__option, li.active-result");
     return opts.filter((o) => JAH.visible(o) && o.getAttribute("aria-disabled") !== "true")
       .map((o) => ({ label: JAH.norm(JAH.text(o)), el: o }));
   }
@@ -162,6 +163,20 @@
     return PLACEHOLDER.test(t) ? "" : t;
   }
 
+  // "Apply/autofill with your resume" boxes: the site parses the file and overwrites the form. Never used.
+  const AUTOFILL_UPLOAD = /apply.?with|auto.?fill|pre.?fill|quick.?apply/;
+  // ids, data-test ids, classes and tag names of the few containers around a file box (crossing shadow roots).
+  function fileHint(el) {
+    const parts = [];
+    for (let n = el, i = 0; n && i < 6; i++) {
+      n = n.parentElement || (n.parentNode && n.parentNode.host) || null;
+      if (!n || !n.getAttribute) break;
+      parts.push(n.tagName, n.id, n.getAttribute("data-test"), n.getAttribute("data-testid"), n.getAttribute("data-automation-id"),
+        typeof n.className === "string" ? n.className : "");
+    }
+    return JAH.norm(parts.filter(Boolean).join(" ").replace(/[-_]/g, " "));
+  }
+
   async function attachResume(el) {
     if (!resume || (el.files && el.files.length)) return false;
     const blob = await (await fetch(resume.data)).blob();
@@ -180,7 +195,7 @@
     el.getAttribute("aria-haspopup") === "listbox";
   // A native <select> hidden behind a styled widget (select2, chosen, bootstrap-select...).
   const enhancedSelect = (el) => el.tagName === "SELECT" && !JAH.visible(el) && el.parentElement && JAH.visible(el.parentElement);
-  const collect = () => [...document.querySelectorAll("input, textarea, select")].filter((el) =>
+  const collect = () => JAH.deepAll("input, textarea, select").filter((el) =>
     !SKIP_TYPES.has(el.type) && !el.disabled && (!el.readOnly || isCombo(el)) && !el.closest("#jah-toast") &&
     (el.type === "file" || JAH.visible(el) || enhancedSelect(el)));
 
@@ -202,7 +217,12 @@
         const desc = JAH.describe(el);
 
         if (el.type === "file") {
-          if (/resume|\bcv\b|curriculum/.test(desc) || (!/cover/.test(desc) && fields.filter((f) => f.type === "file").length === 1)) {
+          // Upload boxes often just say "Choose a file"; the surrounding containers say what they're for
+          // (SmartRecruiters: "resume-upload" vs "apply-with-resume", which re-fills the form from the file).
+          const hint = fileHint(el);
+          if (AUTOFILL_UPLOAD.test(desc) || AUTOFILL_UPLOAD.test(hint)) continue;
+          if (/resume|\bcv\b|curriculum/.test(desc) || (/resume|\bcv\b|curriculum/.test(hint) && !/cover/.test(desc + " " + hint)) ||
+              (!/cover/.test(desc) && fields.filter((f) => f.type === "file").length === 1)) {
             if (await attachResume(el)) { attached++; (el.closest("div") || el).style.outline = GREEN; }
           }
           continue;
@@ -273,8 +293,8 @@
   }
 
   // ---- Dropdowns that aren't inputs at all (Workday's buttons, ARIA div/span comboboxes) ----------
-  const triggers = [...document.querySelectorAll(
-    "button[aria-haspopup='listbox'], [role='combobox']:not(input):not(select), [aria-haspopup='listbox']:not(input):not(select):not(button)")]
+  const triggers = JAH.deepAll(
+    "button[aria-haspopup='listbox'], [role='combobox']:not(input):not(select), [aria-haspopup='listbox']:not(input):not(select):not(button)")
     .filter((t) => {
       if (!JAH.visible(t) || t.closest("#jah-toast") || t.querySelector("input, select")) return false;
       if (t.parentElement && t.parentElement.closest("[role='combobox']")) return false;
@@ -299,7 +319,7 @@
   // ---- Yes / No answered with a pair of buttons (Ashby and others) ------------------------------
   const yn = /^(yes|no)$/i;
   const btnGroups = new Map();
-  for (const b of document.querySelectorAll("button, [role='button'], [role='radio']:not(input)")) {
+  for (const b of JAH.deepAll("button, [role='button'], [role='radio']:not(input)")) {
     if (!JAH.visible(b) || b.closest("#jah-toast") || !yn.test(JAH.text(b).trim())) continue;
     const g = b.parentElement;
     if (!btnGroups.has(g)) btnGroups.set(g, []);

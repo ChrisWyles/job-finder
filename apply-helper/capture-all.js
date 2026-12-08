@@ -32,7 +32,7 @@
     return true;
   };
 
-  const fields = [...document.querySelectorAll("input, textarea, select")].filter((el) =>
+  const fields = JAH.deepAll("input, textarea, select").filter((el) =>
     !SKIP_TYPES.has(el.type) && !el.disabled && !el.closest("#jah-toast") && JAH.visible(el));
 
   // Text shown for a custom dropdown after a pick (react-select etc. often clear the input itself).
@@ -77,7 +77,7 @@
     } catch (e) { console.warn("[Job Apply Helper]", e); }
   }
   // Dropdowns that are buttons/divs (Workday etc.): the button shows the chosen option.
-  for (const t of document.querySelectorAll("button[aria-haspopup='listbox'], [role='combobox']:not(input):not(select)")) {
+  for (const t of JAH.deepAll("button[aria-haspopup='listbox'], [role='combobox']:not(input):not(select)")) {
     if (!JAH.visible(t) || t.querySelector("input, select")) continue;
     items.push({ el: t, value: JAH.text(t).replace(/\s*required\s*$/i, "") });
   }
@@ -85,7 +85,7 @@
   const isOn = (b) => b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true" ||
     b.getAttribute("aria-selected") === "true" || /\b(selected|active|checked|is-selected|isSelected)\b/.test(b.className || "");
   const groups = new Map();
-  for (const b of document.querySelectorAll("button, [role='button'], [role='radio']:not(input)")) {
+  for (const b of JAH.deepAll("button, [role='button'], [role='radio']:not(input)")) {
     if (!JAH.visible(b) || !/^(yes|no)$/i.test(JAH.text(b).trim())) continue;
     if (!groups.has(b.parentElement)) groups.set(b.parentElement, []);
     groups.get(b.parentElement).push(b);
@@ -119,7 +119,7 @@
         const last = (profile.lastName || "").trim().toLowerCase();
         if (nick && profile.firstName && ((p.key === "firstName" && value.toLowerCase() === nick) ||
             (p.key === "fullName" && value.toLowerCase() === `${nick} ${last}`))) { rejected++; continue; }
-        if (!(p.key in profileSet)) profileSet[p.key] = value;
+        if (!(p.key in profileSet)) profileSet[p.key] = p.key === "phone" ? JAH.nationalPhone(value) : value;
         continue;
       }
       found.push({ q: JAH.norm(q).replace(/\s*\|\s*/g, " ").slice(0, 160).trim(), a: value });

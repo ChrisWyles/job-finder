@@ -277,9 +277,234 @@ def src_jsearch(cfg) -> list[Job]:
     return out
 
 
+# ---------------------------------------------------------------- job boards read from their web pages
+# Built In, Remote100k, Flexa and NoDesk have no public API. Each run reads their listing pages (or RSS feed), which
+# their robots.txt allows, then opens the job page only for postings that are new enough, have a wanted title and
+# weren't shown before, and reads the schema.org JobPosting data those pages publish for search engines.
+def fetch_text(url: str, timeout: int = 30) -> str:
+    req = urllib.request.Request(url, headers={**UA, "Accept": "text/html,application/xhtml+xml,application/xml"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+
+
+def ld_jobposting(page: str) -> dict:
+    """The schema.org JobPosting object embedded in a job page, or {}."""
+    for m in re.finditer(r"<script[^>]*application/ld(?:\+|&#x2B;|&#43;)json[^>]*>(.*?)</script>", page, re.S | re.I):
+        try:
+            stack = [json.loads(m.group(1).strip())]
+        except ValueError:
+            continue
+        while stack:
+            d = stack.pop()
+            if isinstance(d, list):
+                stack += d
+            elif isinstance(d, dict):
+                t = d.get("@type")
+                if t == "JobPosting" or (isinstance(t, list) and "JobPosting" in t):
+                    return d
+                if isinstance(d.get("@graph"), list):
+                    stack += d["@graph"]
+    return {}
+
+
+def ld_location(d: dict) -> str:
+    def names(x) -> list[str]:
+        out = []
+        for e in x if isinstance(x, list) else [x] if x else []:
+            if isinstance(e, str):
+                out.append(e)
+            elif isinstance(e, dict):
+                a = e.get("address") if isinstance(e.get("address"), dict) else {}
+                c = a.get("addressCountry")
+                c = c.get("name") if isinstance(c, dict) else c
+                parts = [str(v) for v in (a.get("addressLocality"), a.get("addressRegion"), c) if v]
+                if parts:
+                    out.append(", ".join(parts))
+                elif e.get("name"):
+                    out.append(str(e["name"]))
+        return out
+    if "TELECOMMUTE" in str(d.get("jobLocationType", "")).upper():
+        req = names(d.get("applicantLocationRequirements"))
+        return "Remote - " + " / ".join(req) if req else "Remote"
+    return " / ".join(names(d.get("jobLocation")))
+
+
+def ld_salary(d: dict) -> str:
+    b = d.get("baseSalary")
+    if not isinstance(b, dict):
+        return ""
+    v = b.get("value") if isinstance(b.get("value"), dict) else {"value": b.get("value")}
+    try:
+        lo = float(v.get("minValue") or v.get("value") or 0)
+        hi = float(v.get("maxValue") or lo)
+    except (TypeError, ValueError):
+        return ""
+    if not lo and not hi:
+        return ""
+    unit = str(v.get("unitText") or b.get("unitText") or "").upper()
+    per = "/hr" if unit.startswith("HOUR") else ""
+    cur = str(b.get("currency") or "USD").upper()
+    cur = "$" if cur == "USD" else f"{cur} "   # only "$" amounts count toward the pay filter
+    fmt = (lambda n: f"{n:,.2f}") if per else (lambda n: f"{n:,.0f}")
+    return f"{cur}{fmt(lo)}{per}-{cur}{fmt(hi)}{per}"
+
+
+def add_details(jobs: list[Job], cfg, use_date: bool = True) -> list[Job]:
+    """Open the job page of postings that can make the report and fill in description, location, pay and date."""
+    seen = {}
+    if cfg.get("hide_seen") and not cfg.get("_show_all") and SEEN_FILE.exists():
+        seen = json.loads(SEEN_FILE.read_text())
+    cutoff = NOW - timedelta(hours=cfg["max_age_hours"])
+
+    def wanted(j: Job) -> bool:
+        if j.key in seen or j.posted < cutoff:
+            return False
+        return target_title_ok(j, cfg) if is_target(j, cfg) else title_ok(j, cfg)
+
+    def detail(j: Job):
+        try:
+            d = ld_jobposting(fetch_text(j.url))
+        except Exception:
+            return   # keep what the listing said
+        if not d:
+            return
+        j.description = strip_html(d.get("description")) or j.description
+        j.location = ld_location(d) or j.location
+        j.remote = j.remote or j.location.lower().startswith("remote")
+        j.salary = j.salary or ld_salary(d)
+        posted = parse_time(d.get("datePosted"))
+        if use_date and posted and "T" in str(d.get("datePosted")):
+            j.posted = posted   # a bare date is less exact than what the listing said
+
+    todo = [j for j in jobs if wanted(j)][: cfg["sources"].get("detail_limit", 40)]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(detail, todo))
+    return jobs
+
+
+def ago(text: str) -> datetime:
+    """'4 Days Ago', '13 Hours Ago', 'Yesterday' -> a time."""
+    t = text.lower()
+    m = re.search(r"(\d+)\s*(minute|hour|day|week|month)", t)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        return NOW - timedelta(minutes=n) if unit == "minute" else NOW - timedelta(
+            hours=n * {"hour": 1, "day": 24, "week": 168, "month": 720}[unit])
+    return NOW - timedelta(days=1) if "yesterday" in t else NOW
+
+
+def src_builtin(cfg) -> list[Job]:
+    s = cfg["sources"]
+    hours = cfg["max_age_hours"]
+    days = 1 if hours <= 24 else 3 if hours <= 72 else 7 if hours <= 168 else 30
+    out, ids = [], set()
+    for cat in s.get("builtin_categories", ["dev-engineering"]):
+        for page in range(1, s.get("builtin_pages", 10) + 1):
+            # Category pages with a date filter; Built In's robots.txt disallows its ?search= pages.
+            url = f"https://builtin.com/jobs/remote/{cat}?daysSinceUpdated={days}" + (f"&page={page}" if page > 1 else "")
+            cards = fetch_text(url).split('data-id="job-card"')[1:]
+            new = 0
+            for c in cards:
+                c = c.split("data-id=\"job-card\"")[0]
+                link = re.search(r'<a href="(/job/[^"]+/(\d+))"[^>]*data-id="job-card-title"[^>]*>(.*?)</a>', c, re.S)
+                if not link or link.group(2) in ids:
+                    continue
+                ids.add(link.group(2))
+                new += 1
+                company = re.search(r'data-id="company-title"[^>]*>\s*<span[^>]*>(.*?)</span>', c, re.S)
+                age = re.search(r'fa-clock[^>]*></i>\s*([^<]+)<', c)
+                where = re.search(r'fa-house-building[^>]*></i>\s*</div>\s*<span[^>]*>([^<]+)<', c)
+                locs = re.search(r'fa-location-dot[^>]*></i>\s*</div>\s*(?:<div[^>]*>\s*)?<span([^>]*)>([^<]+)<', c)
+                pay = re.search(r'fa-sack-dollar[^>]*></i>\s*</div>\s*<span[^>]*>([^<]+)<', c)
+                loc = ""
+                if locs:
+                    tip = re.search(r'data-bs-title="([^"]*)"', locs.group(1))
+                    loc = " / ".join(x.strip() for x in re.findall(r">([^<]+)<", html.unescape(tip.group(1)))) if tip \
+                        else locs.group(2).strip()
+                sal = ""
+                if pay and re.search(r"\d", pay.group(1)):
+                    p = pay.group(1).strip()
+                    sal = re.sub(r"(\d[\d,.]*)\s*([kK]?)", lambda m: f"${m.group(1)}{m.group(2).lower()}", p.split(" ")[0])
+                    sal += "/hr" if "hour" in p.lower() else ""
+                remote = "remote" in (where.group(1).lower() if where else "remote")
+                drop = c.split('id="drop-data-', 1)
+                desc = strip_html(drop[1]) if len(drop) > 1 else ""
+                out.append(Job("Built In", strip_html(link.group(3)), strip_html(company.group(1)) if company else "",
+                               ("Remote - " if remote else "") + (loc or "USA"), "https://builtin.com" + link.group(1),
+                               ago(age.group(1)) if age else NOW, desc, sal, remote))
+            if not new:
+                break
+    return add_details(out, cfg, use_date=False)
+
+
+def src_remote100k(cfg) -> list[Job]:
+    out = []
+    for cat in cfg["sources"].get("remote100k_categories", ["engineering"]):
+        page = fetch_text(f"https://remote100k.com/remote-jobs/{cat}")
+        for m in re.finditer(r'<a href="(/remote-job/[^"]+)" data-days="(\d+)"[^>]*>(.*?)</a>', page, re.S):
+            card = m.group(3)
+            title = re.search(r"<h3[^>]*>(.*?)</h3>", card, re.S)
+            company = re.search(r'alt="([^"]+?) logo"', card)
+            pay = re.search(r"</i>\s*([^<]*\d[^<]*)</div>", card)
+            where = re.search(r"</i>\s*(Remote[^<]*)</span>", card)
+            loc = re.sub(r"[\U0001F1E6-\U0001F1FF\U0001F300-\U0001FAFF]", "", where.group(1)) if where else "Remote"
+            loc = re.sub(r"\s+", " ", loc).strip()
+            out.append(Job("Remote100k", strip_html(title.group(1)) if title else "",
+                           html.unescape(company.group(1)) if company else "", loc, "https://remote100k.com" + m.group(1),
+                           NOW - timedelta(days=int(m.group(2))), "", strip_html(pay.group(1)) if pay else "", True))
+    return add_details([j for j in out if j.title], cfg)
+
+
+def src_flexa(cfg) -> list[Job]:
+    out, ids = [], set()
+    for page in range(1, cfg["sources"].get("flexa_pages", 2) + 1):
+        html_ = fetch_text("https://flexa.careers/jobs/categories/jobs-remote-us" + (f"?page={page}" if page > 1 else ""))
+        for c in html_.split('data-type="flex-card" data-company')[1:]:
+            c = re.sub(r"<svg.*?</svg>", "", c[:8000], flags=re.S)
+            h = re.search(r'<h2[^>]*><a [^>]*href="(/jobs/[^"]+-([0-9a-f]{24}))"[^>]*>(.*?)</a></h2>(.*?)</section>', c, re.S)
+            if not h or h.group(2) in ids:
+                continue
+            ids.add(h.group(2))
+            company = re.search(r'href="/companies/[^"]+"[^>]*>(.*?)</a>', c, re.S)
+            info = [strip_html(x) for x in re.findall(r"<div[^>]*>(.*?)</div>", h.group(4), re.S)]
+            info = [x for x in info if x]
+            # Flexa job ids are MongoDB ObjectIds, whose first 8 hex digits are the creation time.
+            posted = datetime.fromtimestamp(int(h.group(2)[:8], 16), timezone.utc)
+            out.append(Job("Flexa", strip_html(h.group(3)), strip_html(company.group(1)) if company else "",
+                           "Remote - United States", "https://flexa.careers" + h.group(1), posted, "",
+                           info[1] if len(info) > 1 else "", True))
+    return add_details(out, cfg)
+
+
+def src_nodesk(cfg) -> list[Job]:
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    out, urls = [], set()
+    for feed in ("https://nodesk.co/remote-jobs/index.xml", "https://nodesk.co/remote-jobs/engineering/index.xml"):
+        for item in ET.fromstring(fetch_text(feed)).iter("item"):
+            url = (item.findtext("link") or "").strip()
+            if not url or url in urls:
+                continue
+            urls.add(url)
+            title, _, company = strip_html(item.findtext("title")).rpartition(" at ")   # "Engineer at Company"
+            if not title:
+                title, company = company, ""
+            try:
+                posted = parsedate_to_datetime(item.findtext("pubDate") or "")
+            except (TypeError, ValueError):
+                posted = NOW
+            out.append(Job("NoDesk", title, company, "Remote", url, posted,
+                           strip_html(item.findtext("description")), "", True))
+    return add_details([j for j in out if j.title], cfg, use_date=False)
+
+
 def gather(cfg) -> list[Job]:
     s = cfg["sources"]
     tasks = []
+    for name, fn in (("builtin", src_builtin), ("remote100k", src_remote100k), ("flexa", src_flexa),
+                     ("nodesk", src_nodesk)):
+        if s.get(name):
+            tasks.append((name, (lambda f=fn: f(cfg))))
     if s.get("remoteok"):
         tasks.append(("RemoteOK", lambda: src_remoteok(cfg)))
     if s.get("remotive"):
@@ -495,8 +720,15 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
         chips = "".join(f"<span class=chip>{e(m)}</span>" for m in j.matched[:10])
         reason = f"<div class=reason>{e(j.ai_reason)}</div>" if j.ai_reason else ""
         sal = f" · <b>{e(j.salary)}</b>" if j.salary else " · <i>pay not listed</i>"
-        letter = (f"<div class=letter><a class=small href='{e(Path(j.letter).as_uri())}'>Cover letter (.docx)</a></div>"
-                  if j.letter else "")
+        links = []
+        if day_dir and re.fullmatch(r"\w{1,120}", j.key):
+            # jobletter: links run letter_button.py (registered by register_letter_button), which writes the
+            # letter + PDF for this job and opens the PDF in the default browser.
+            q = urllib.parse.urlencode({"day": day_dir.name, "key": j.key})
+            links.append(f"<a class=btn href='jobletter:make?{e(q)}' onclick=\"letterClick(this)\">Generate Cover Letter</a>")
+        if j.letter:
+            links.append(f"<a class=small href='{e(Path(j.letter).as_uri())}'>Cover letter (.docx)</a>")
+        letter = f"<div class=letter>{' '.join(links)}</div>" if links else ""
         return (f"<article><div class='score {cls}'>{j.score}</div><div class=body>"
                 f"{'<span class=tgt>★ Target</span> ' if j.target else ''}"
                 f"<a href='{e(j.url)}' target=_blank rel=noopener>{e(j.title)}</a>"
@@ -516,10 +748,16 @@ article{{display:flex;gap:14px;background:var(--card);border:1px solid var(--lin
 .hi{{background:var(--hi)}} .mid{{background:var(--mid)}} .lo{{background:var(--lo)}}
 .body{{min-width:0}} a{{color:var(--acc);font-weight:600;text-decoration:none;font-size:16px}} a:hover{{text-decoration:underline}}
 .meta{{color:var(--mute);font-size:13px;margin-top:2px}} .reason{{margin-top:6px;font-size:14px}}
-.letter{{margin-top:8px}} a.small{{font-size:13px;font-weight:500}} .meta b{{color:var(--fg);font-weight:600}}
+.letter{{margin-top:8px;display:flex;align-items:center;gap:12px}} a.small{{font-size:13px;font-weight:500}}
+a.btn{{font-size:13px;font-weight:600;color:#fff;background:var(--acc);border-radius:6px;padding:4px 10px}}
+a.btn:hover{{text-decoration:none;filter:brightness(1.1)}} a.btn.busy{{background:var(--lo)}} .meta b{{color:var(--fg);font-weight:600}}
 .tgt{{font-size:12px;font-weight:700;color:#fff;background:#7b3fc4;border-radius:4px;padding:1px 6px;margin-right:4px}}
 .chips{{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}} .chip{{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}}
-</style></head><body><main>
+</style>
+<script>
+function letterClick(a){{a.classList.add('busy');a.textContent='Writing letter... the PDF opens in about a minute';
+setTimeout(function(){{a.classList.remove('busy');a.textContent='Generate Cover Letter';}},90000);}}
+</script></head><body><main>
 <h1>{len(jobs)} job matches</h1>
 <div class=sub>Posted in the last {cfg['max_age_hours']}h · pay ≥ ${cfg['salary']['min_annual']:,} or not listed · scanned {total} postings · {datetime.now():%b %d, %Y %I:%M %p}<br>
 Resume skills used: {html.escape(', '.join(sorted(skills)))}</div>
@@ -534,6 +772,51 @@ Resume skills used: {html.escape(', '.join(sorted(skills)))}</div>
         shutil.copy(csv_path, day_dir / "_Job Matches.csv")
     log(f"\nReport: {html_path}\nCSV:    {csv_path}")
     return html_path
+
+
+# ---------------------------------------------------------------- "Generate Cover Letter" buttons
+def letters_dir(cfg) -> Path:
+    return Path(os.path.expandvars(os.path.expanduser(cfg["cover_letters"]["folder"])))
+
+
+def resume_file(cfg) -> Path:
+    resume = Path(os.path.expandvars(os.path.expanduser(cfg["resume_path"])))
+    return resume if resume.is_absolute() else HERE / resume
+
+
+def save_jobs(jobs: list[Job], day_dir: Path) -> None:
+    """Keep each match's full posting in <day>/_jobs.json so a report button can write its letter later."""
+    path = day_dir / "_jobs.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    for j in jobs:
+        if j.description or j.key not in data:   # jobs merged from an earlier run's CSV have no description
+            data[j.key] = {**asdict(j), "posted": j.posted.isoformat()}
+    day_dir.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def load_job(day_dir: Path, key: str) -> Job:
+    d = json.loads((day_dir / "_jobs.json").read_text(encoding="utf-8"))[key]
+    return Job(**{**d, "posted": datetime.fromisoformat(d["posted"])})
+
+
+def register_letter_button() -> None:
+    """Let jobletter: links (the report's buttons) run letter_button.py. Per-user; no admin rights needed."""
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+        exe = Path(sys.executable)
+        exe = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe   # no console window
+        cmd = f'"{exe}" "{HERE / "letter_button.py"}" "%1"'
+        base = r"Software\Classes\jobletter"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Job Finder cover letter")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r"\shell\open\command") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
+    except OSError as e:
+        log(f"  ! couldn't set up the Generate Cover Letter buttons: {e}")
 
 
 # ---------------------------------------------------------------- main
@@ -552,10 +835,9 @@ def main():
     cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
     if args.hours:
         cfg["max_age_hours"] = args.hours
+    cfg["_show_all"] = args.all
 
-    resume = Path(os.path.expandvars(os.path.expanduser(cfg["resume_path"])))
-    if not resume.is_absolute():
-        resume = HERE / resume
+    resume = resume_file(cfg)
     if not resume.exists():
         raise SystemExit(f"Resume not found: {resume}  (set resume_path in config.toml)")
     resume_text = read_resume(resume)
@@ -607,13 +889,17 @@ def main():
     day_dir = None
     if cfg["cover_letters"].get("enabled") and jobs:
         from coverletter import write_letters
-        day_dir = Path(os.path.expandvars(os.path.expanduser(cfg["cover_letters"]["folder"]))) / datetime.now().strftime("%Y-%m-%d")
+        day_dir = letters_dir(cfg) / datetime.now().strftime("%Y-%m-%d")
         log(f"Writing cover letters to {day_dir} ...")
         for key, path in write_letters(jobs, resume_text, day_dir, cfg).items():
             for j in jobs:
                 if j.key == key:
                     j.letter = str(path)
         log(f"  {sum(bool(j.letter) for j in jobs)} letters ready")
+
+    if day_dir:
+        save_jobs(jobs, day_dir)
+        register_letter_button()
 
     for j in jobs:
         seen.setdefault(j.key, NOW.isoformat())

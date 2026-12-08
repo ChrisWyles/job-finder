@@ -42,11 +42,14 @@ python jobfinder.py --no-open    # don't open the report
 - **Scoring (0-100):** title fit, plus resume skills mentioned in the posting, plus freshness. The skill list is built into `jobfinder.py`; add your own under `[skills]`.
 - **Pay filter:** drops jobs whose posted pay tops out under `min_annual` (hourly × 2,080). Jobs with no listed pay are kept unless `keep_unlisted = false`.
 - **Cover letters:** each run creates `<folder>/YYYY-MM-DD/` with one `.docx` per match and the day's `_Job Matches.html`/`.csv`. With `ANTHROPIC_API_KEY`, Claude writes each letter from your resume. Without it, letters are assembled from your `[letter.themes]`, and stack gaps (e.g. the posting wants Kubernetes and your resume never mentions it) are named honestly. On Windows with Microsoft Word installed, each letter is checked to fit on one page and saved as a PDF; elsewhere you get the `.docx` only.
+- **Generate Cover Letter button (Windows):** every job in the report has one, including matches past the `max_letters` cap. Clicking it writes that job's letter and PDF into the day's folder (or reuses the one already there) and opens the PDF in your default browser, in about a minute. The button is a `jobletter:` link. Each run registers `letter_button.py` as its handler for your Windows user (`HKCU\Software\Classes\jobletter`, no admin rights). The browser asks once before opening it. The job data comes from `<day>/_jobs.json`, which each run writes, so reports from before this feature don't have working buttons. Errors show in a message box and in `output/letter_button.log`.
 - **Already seen:** `seen.json` remembers jobs already shown for 60 days. Delete it to reset.
 
 ## Sources
 
 No key needed: RemoteOK, Remotive, Himalayas, and company career boards on Greenhouse, Lever and Ashby (add slugs under `[sources]`).
+
+Also no key needed: Built In, Remote100k, Flexa and NoDesk. They have no API, so the script reads their listing pages (or NoDesk's RSS feed), only pages their robots.txt allows. It opens a job page only for postings that are new, have a wanted title and weren't shown before (at most `detail_limit` per site). It reads the schema.org JobPosting data there for the full description, location and pay. Turn each one off under `[sources]`. If a site changes its page layout, that source just returns nothing and the run continues.
 
 Optional, each needs a free key in an **environment variable** (never put keys in `config.toml`):
 

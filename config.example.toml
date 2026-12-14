@@ -105,11 +105,21 @@ companies = []
 companies = []              # e.g. ["Example Corp", "Another Company"]
 # Extra employer-name fragments that count as a target (e.g. a legal name that differs from the brand).
 match_names = []
+# Full search: list EVERY open job with a wanted title from these companies, from any location and any posting
+# date, on every run (jobs you've seen before stay listed; new ones get a "New" badge and an automatic letter).
+# true = all target companies, false = none, or a list of company names from `companies`.
+full_search = false
+# Window for target companies without full search.
 max_age_hours = 72
 score_boost = 15
 # Titles to accept from target companies on top of [search].titles.
 extra_titles = ["software", "systems engineer", "cyber", "network"]
 exclude_titles = ["intern", "student", "manager", "director"]
+
+# Careers sites read directly (every open job) instead of a JSearch request. Supported: Eightfold sites
+# (look for "Powered by Eightfold" on the company's careers page; check its robots.txt allows /api/pcsx).
+[targets.career_sites]
+# "Example Corp" = { type = "eightfold", host = "careers.example.com", domain = "example.com" }
 
 [ai]
 # If ANTHROPIC_API_KEY is set, Claude re-ranks the top matches against your resume and writes each cover letter.

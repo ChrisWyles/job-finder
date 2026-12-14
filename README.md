@@ -23,7 +23,9 @@ Then edit `config.toml`:
 3. **`[search]`**: the job titles you want, titles to exclude, and search terms.
 4. **`[location]`**: `home` (e.g. `"Denver, Colorado"`) and `local_terms` (lowercase place names that count as local for on-site jobs). Set `remote_ok = false` to skip remote jobs.
 5. **`[salary]`**: your minimum annual pay.
-6. **`[targets]`**: companies you especially want (any location, always shown, with a ★ Target badge). Needs `JSEARCH_API_KEY`.
+6. **`[targets]`**: companies you especially want. Their jobs come from any location, are always kept and get a ★ Target badge. The report lists them on their own **Targeted companies** tab, separate from **General search**. Each company is one JSearch request (needs `JSEARCH_API_KEY`) unless it's listed under `[targets.career_sites]`, which reads every open job straight from the company's Eightfold careers site.
+   - `full_search` (`true`, `false`, or a list of company names): those companies aren't limited by posting date either. All their open jobs with a wanted title are listed on every run. Jobs you haven't seen before get a "New" badge and an automatic cover letter; the rest keep their Generate Cover Letter button.
+   - Without full search, target jobs are limited to the last `max_age_hours` and shown once.
 7. **`[letter]`**: your accomplishments, used to build cover letters when you don't have an Anthropic API key. Optional if you set `ANTHROPIC_API_KEY`.
 
 Run it:
@@ -57,7 +59,7 @@ Optional, each needs a free key in an **environment variable** (never put keys i
 |---|---|---|
 | [Adzuna](https://developer.adzuna.com) | Broad US listings, including on-site jobs near `home` | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` |
 | [USAJobs](https://developer.usajobs.gov) | Federal jobs | `USAJOBS_API_KEY`, `USAJOBS_EMAIL` |
-| [JSearch](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) (RapidAPI) | LinkedIn, Indeed and Glassdoor postings; required for `[targets]` | `JSEARCH_API_KEY` |
+| [JSearch](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) (RapidAPI) | LinkedIn, Indeed and Glassdoor postings; used for `[targets]` without a career site | `JSEARCH_API_KEY` |
 | [Claude](https://console.anthropic.com) | Re-ranks the top matches against your resume and writes the cover letters | `ANTHROPIC_API_KEY` |
 
 Set one on Windows with `setx NAME value` and open a new terminal; on macOS/Linux add `export NAME=value` to your shell profile.

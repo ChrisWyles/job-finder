@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import tomllib
 import urllib.parse
 import urllib.request
@@ -70,6 +71,7 @@ class Job:
     pay_max: float | None = None   # best-guess annual top of the posted range, USD
     letter: str = ""               # path of the generated cover letter
     target: bool = False           # from a [targets] company (any location, always shown)
+    is_new: bool = True            # False = a full-search target job already shown in an earlier run
 
     @property
     def key(self) -> str:
@@ -257,12 +259,15 @@ def src_jsearch(cfg) -> list[Job]:
     searches += [(q, False) for q in js.get("local_queries", [])]
     searches += [(c, True) for c in js.get("companies", [])]
     tg = cfg.get("targets", {})
-    searches += [(c, None) for c in tg.get("companies", [])]  # None = targeted: any location
+    sites = tg.get("career_sites", {})
+    searches += [(c, None) for c in tg.get("companies", []) if c not in sites]  # None = targeted: any location
+    full = full_search_names(cfg)
     out = []
     for q, remote in searches:
         window = tg.get("max_age_hours", 72) if remote is None else cfg["max_age_hours"]
-        params = {"query": q, "date_posted": "today" if window <= 24 else "3days" if window <= 72 else "week",
-                  "num_pages": 1, "country": "us"}
+        date = "all" if remote is None and q in full else \
+            "today" if window <= 24 else "3days" if window <= 72 else "week"
+        params = {"query": q, "date_posted": date, "num_pages": 1, "country": "us"}
         if remote:
             params["work_from_home"] = "true"
         data = fetch_json("https://jsearch.p.rapidapi.com/search-v2?" + urllib.parse.urlencode(params), hdr, timeout=90)  # JSearch is often slow
@@ -498,9 +503,57 @@ def src_nodesk(cfg) -> list[Job]:
     return add_details([j for j in out if j.title], cfg, use_date=False)
 
 
+def short_locations(locs: list[str], n: int = 3) -> str:
+    """'Austin, Texas, United States of America' x 20 -> 'Austin, Texas / Dallas, Texas / Tampa, Florida + 17 more'."""
+    out = []
+    for l in locs:
+        l = re.sub(r",\s*(United States of America|United States|USA|US)$", "", l.strip())
+        if l and l.lower() not in (x.lower() for x in out):
+            out.append(l)
+    return " / ".join(out[:n]) + (f" + {len(out) - n} more" if len(out) > n else "")
+
+
+def src_eightfold(company: str, site: dict, cfg) -> list[Job]:
+    """Every open job on an Eightfold careers site (e.g. careers.example.com), via the search API its robots.txt allows."""
+    host, domain = site["host"], site["domain"]
+    base = f"https://{host}/api/pcsx"
+    full = company in full_search_names(cfg)
+    cutoff = NOW - timedelta(hours=cfg.get("targets", {}).get("max_age_hours", 72))
+    out, start = [], 0
+    while start < 3000:   # safety stop
+        q = urllib.parse.urlencode({"domain": domain, "query": "", "location": "", "start": start, "sort_by": "timestamp"})
+        page = (fetch_json(f"{base}/search?{q}").get("data") or {}).get("positions") or []
+        if not page:
+            break
+        for d in page:
+            out.append(Job(f"{company} careers", d.get("name", ""), company, short_locations(d.get("locations") or []),
+                           f"https://{host}{d.get('positionUrl', '')}", parse_time(d.get("postedTs")) or NOW,
+                           "", "", d.get("workLocationOption") == "remote"))
+        start += len(page)
+        if not full and all((parse_time(d.get("postedTs")) or NOW) < cutoff for d in page):
+            break   # newest first: the rest are older than the window
+        time.sleep(0.25)   # be gentle: this is one request per 10 jobs
+
+    def detail(j: Job):
+        try:
+            pid = j.url.rstrip("/").rsplit("/", 1)[-1]
+            d = fetch_json(f"{base}/position_details?" + urllib.parse.urlencode(
+                {"position_id": pid, "domain": domain, "hl": "en"})).get("data") or {}
+            j.description = strip_html(d.get("jobDescription")) or j.description
+        except Exception:
+            pass
+    todo = [j for j in out if target_title_ok(j, cfg)][: cfg["sources"].get("detail_limit", 40)]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(detail, todo))
+    return out
+
+
 def gather(cfg) -> list[Job]:
     s = cfg["sources"]
     tasks = []
+    for company, site in cfg.get("targets", {}).get("career_sites", {}).items():
+        if site.get("type") == "eightfold":
+            tasks.append((f"{company} careers", (lambda c=company, st=site: src_eightfold(c, st, cfg))))
     for name, fn in (("builtin", src_builtin), ("remote100k", src_remote100k), ("flexa", src_flexa),
                      ("nodesk", src_nodesk)):
         if s.get(name):
@@ -601,6 +654,24 @@ def target_title_ok(j: Job, cfg) -> bool:
     return any(x in t for x in cfg["search"]["titles"] + tg.get("extra_titles", []))
 
 
+def full_search_names(cfg) -> list[str]:
+    """[targets].full_search: true = every target company, false = none, or a list of company names."""
+    tg = cfg.get("targets", {})
+    fs = tg.get("full_search", False)
+    return list(tg.get("companies", [])) if fs is True else list(fs) if isinstance(fs, list) else []
+
+
+def is_full_search(j: Job, cfg) -> bool:
+    """A job from a full-search company: shown from any location, any posting date, on every run."""
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    co = norm(j.company)
+    names = [norm(m) for m in cfg.get("targets", {}).get("match_names", [])]
+    for c in map(norm, full_search_names(cfg)):
+        if c and (c in co or any(m and m in c and m in co for m in names)):
+            return True
+    return False
+
+
 def title_ok(j: Job, cfg) -> bool:
     if any(c in j.company.lower() for c in cfg["search"].get("exclude_companies", [])):
         return False
@@ -685,7 +756,12 @@ def ai_rerank(jobs: list[Job], resume_text: str, cfg) -> None:
 # ---------------------------------------------------------------- output
 def age(dt: datetime) -> str:
     h = (NOW - dt).total_seconds() / 3600
-    return f"{max(0, int(h * 60))}m ago" if h < 1 else f"{int(h)}h ago"
+    if h < 1:
+        return f"{max(0, int(h * 60))}m ago"
+    if h <= 48:
+        return f"{int(h)}h ago"
+    d = int(h // 24)   # past 48 hours, whole days read better ("12 days ago", not "290h ago")
+    return f"{d} days ago"
 
 
 def safe_url(url: str) -> str:
@@ -716,7 +792,7 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
                 old = Job(r["source"], r["title"], r["company"], r["location"], r["url"],
                           datetime.fromisoformat(r["posted_utc"]), salary=r["salary"], score=int(r["score"] or 0),
                           matched=[m for m in r["matched_skills"].split("; ") if m], ai_reason=r["ai_reason"],
-                          letter=r["cover_letter"], target=r.get("target") == "1")
+                          letter=r["cover_letter"], target=r.get("target") == "1", is_new=r.get("new", "1") == "1")
                 if old.key not in have:
                     jobs.append(old)
                     have.add(old.key)
@@ -725,10 +801,10 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
     with csv_path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["score", "title", "company", "location", "posted_utc", "salary", "source", "url", "matched_skills",
-                    "ai_reason", "cover_letter", "target"])
+                    "ai_reason", "cover_letter", "target", "new"])
         for j in jobs:
             w.writerow([csv_cell(x) for x in (j.score, j.title, j.company, j.location, j.posted.isoformat(), j.salary,
-                        j.source, j.url, "; ".join(j.matched), j.ai_reason, j.letter, int(j.target))])
+                        j.source, j.url, "; ".join(j.matched), j.ai_reason, j.letter, int(j.target), int(j.is_new))])
 
     def row(j: Job) -> str:
         e = html.escape
@@ -747,10 +823,19 @@ def write_report(jobs: list[Job], skills: dict[str, int], cfg, total: int, day_d
         letter = f"<div class=letter>{' '.join(links)}</div>" if links else ""
         return (f"<article><div class='score {cls}'>{j.score}</div><div class=body>"
                 f"{'<span class=tgt>★ Target</span> ' if j.target else ''}"
+                f"{'<span class=new>New</span> ' if j.target and j.is_new and is_full_search(j, cfg) else ''}"
                 f"<a href='{e(safe_url(j.url))}' target=_blank rel=noopener>{e(j.title)}</a>"
                 f"<div class=meta>{e(j.company)} · {e(j.location)}{sal} · {age(j.posted)} · {e(j.source)}</div>"
                 f"{reason}<div class=chips>{chips}</div>{letter}</div></article>")
 
+    targeted = [j for j in jobs if j.target]
+    general = [j for j in jobs if not j.target]
+    tg = cfg.get("targets", {})
+    full = full_search_names(cfg)
+    partial = [c for c in tg.get("companies", []) if c not in full]
+    target_note = "Any location. " + "; ".join(
+        ([f"All open jobs (any posting date) from {', '.join(full)}"] if full else []) +
+        ([f"posted in the last {tg.get('max_age_hours', 72)}h from {', '.join(partial)}"] if partial else [])) + "."
     page = f"""<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Job Matches {stamp[:10]}</title>
 <style>
@@ -768,16 +853,31 @@ article{{display:flex;gap:14px;background:var(--card);border:1px solid var(--lin
 a.btn{{font-size:13px;font-weight:600;color:#fff;background:var(--acc);border-radius:6px;padding:4px 10px}}
 a.btn:hover{{text-decoration:none;filter:brightness(1.1)}} a.btn.busy{{background:var(--lo)}} .meta b{{color:var(--fg);font-weight:600}}
 .tgt{{font-size:12px;font-weight:700;color:#fff;background:#7b3fc4;border-radius:4px;padding:1px 6px;margin-right:4px}}
+.new{{font-size:12px;font-weight:700;color:#fff;background:var(--hi);border-radius:4px;padding:1px 6px;margin-right:4px}}
+.tabs{{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}}
+.tabs button{{font:inherit;font-weight:600;color:var(--mute);background:none;border:0;border-bottom:3px solid transparent;padding:8px 14px;cursor:pointer}}
+.tabs button[aria-selected=true]{{color:var(--fg);border-bottom-color:var(--acc)}}
+.tab-note{{color:var(--mute);font-size:13px;margin:-4px 0 12px}}
 .chips{{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}} .chip{{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}}
 </style>
 <script>
 function letterClick(a){{a.classList.add('busy');a.textContent='Writing letter... the PDF opens in about a minute';
 setTimeout(function(){{a.classList.remove('busy');a.textContent='Generate Cover Letter';}},90000);}}
+function showTab(id){{document.querySelectorAll('.tabs button').forEach(function(b){{b.setAttribute('aria-selected',b.dataset.tab===id);}});
+document.querySelectorAll('section[data-tab]').forEach(function(s){{s.hidden=s.dataset.tab!==id;}});history.replaceState(null,'','#'+id);}}
+document.addEventListener('DOMContentLoaded',function(){{showTab(location.hash==='#general'?'general':'targeted');}});
 </script></head><body><main>
 <h1>{len(jobs)} job matches</h1>
-<div class=sub>Posted in the last {cfg['max_age_hours']}h · pay ≥ ${cfg['salary']['min_annual']:,} or not listed · scanned {total} postings · {datetime.now():%b %d, %Y %I:%M %p}<br>
+<div class=sub>Pay ≥ ${cfg['salary']['min_annual']:,} or not listed · scanned {total} postings · {datetime.now():%b %d, %Y %I:%M %p}<br>
 Resume skills used: {html.escape(', '.join(sorted(skills)))}</div>
-{''.join(row(j) for j in jobs) or '<p>No new matches this run.</p>'}
+<nav class=tabs role=tablist>
+<button role=tab data-tab=targeted onclick="showTab('targeted')">Targeted companies ({len(targeted)})</button>
+<button role=tab data-tab=general onclick="showTab('general')">General search ({len(general)})</button>
+</nav>
+<section data-tab=targeted><div class=tab-note>{html.escape(target_note)}</div>
+{''.join(row(j) for j in targeted) or '<p>No target-company matches.</p>'}</section>
+<section data-tab=general hidden><div class=tab-note>Posted in the last {cfg['max_age_hours']}h, remote or near home, new since earlier runs.</div>
+{''.join(row(j) for j in general) or '<p>No new matches this run.</p>'}</section>
 </main></body></html>"""
     html_path = OUT / f"jobs_{stamp}.html"
     html_path.write_text(page, encoding="utf-8")
@@ -870,7 +970,8 @@ def main():
     for j in jobs:
         if is_target(j, cfg):
             # Targeted employers: any location, a wider window (seen.json stops repeats), their own title rules.
-            if j.posted >= t_cutoff and target_title_ok(j, cfg):
+            # Full-search employers: any posting date too.
+            if (j.posted >= t_cutoff or is_full_search(j, cfg)) and target_title_ok(j, cfg):
                 j.target = True
                 uniq.setdefault(j.key, j)
         elif j.posted >= cutoff and title_ok(j, cfg) and location_ok(j, cfg):
@@ -880,8 +981,11 @@ def main():
         f" ({sum(j.target for j in jobs)} from targeted companies)")
 
     seen = json.loads(SEEN_FILE.read_text()) if SEEN_FILE.exists() else {}
+    for j in jobs:
+        j.is_new = j.key not in seen
     if cfg.get("hide_seen") and not args.all:
-        jobs = [j for j in jobs if j.key not in seen]
+        # Full-search target jobs stay in the report while they're open; the rest are shown once.
+        jobs = [j for j in jobs if j.is_new or (j.target and is_full_search(j, cfg))]
 
     for j in jobs:
         score(j, skills, cfg)
@@ -907,7 +1011,8 @@ def main():
         from coverletter import write_letters
         day_dir = letters_dir(cfg) / datetime.now().strftime("%Y-%m-%d")
         log(f"Writing cover letters to {day_dir} ...")
-        for key, path in write_letters(jobs, resume_text, day_dir, cfg).items():
+        # Letters for jobs new this run (full-search jobs shown before keep their Generate button).
+        for key, path in write_letters([j for j in jobs if j.is_new], resume_text, day_dir, cfg).items():
             for j in jobs:
                 if j.key == key:
                     j.letter = str(path)
@@ -918,7 +1023,10 @@ def main():
         register_letter_button()
 
     for j in jobs:
-        seen.setdefault(j.key, NOW.isoformat())
+        if j.target and is_full_search(j, cfg):
+            seen[j.key] = NOW.isoformat()   # still open: keep remembering it past the 60-day cleanup
+        else:
+            seen.setdefault(j.key, NOW.isoformat())
     keep_after = (NOW - timedelta(days=60)).isoformat()
     SEEN_FILE.write_text(json.dumps({k: v for k, v in seen.items() if v >= keep_after}, indent=0))
 
